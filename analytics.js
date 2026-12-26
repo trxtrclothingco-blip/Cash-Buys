@@ -44,7 +44,7 @@ function draw() {
   const byMonth = [...new Set(open.map(r => r.due.slice(0, 7)))].sort()
     .map(k => `${name(k)}: <b>${repay(open.filter(r => r.due.startsWith(k)))}</b>`).join("<br>");
 
-  const what = { extend: "Extended", redeem: "Redeemed", sell: "Sold" };
+  const what = { extend: "Extended", redeem: "Redeemed", sell: "Sold", stock: "Sent to stock" };
   const activity = rows.flatMap(r => r.payments.map(p => ({ ...p, r })))
     .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 100)
     .map(a => `<p><b>${what[a.type]}</b> by ${esc(a.by || "not recorded")}, ${uk(a.date)}<br>
@@ -89,6 +89,17 @@ onAuthStateChanged(auth, async user => {
   const me = await getDoc(doc(db, "staff", user.uid)).catch(() => null);
   if (auth.currentUser !== user || me?.data()?.role !== "owner") return;
   panel.hidden = false;
+  if ([...document.querySelectorAll("#app > button")].some(b => b.textContent.startsWith("Download backup")) && Date.now() - Number(localStorage.getItem("lastBackup") || 0) > 864e5) {
+    const due = document.createElement("button");
+    due.className = "main";
+    due.textContent = "Daily backup due: tap to download";
+    due.onclick = () => {
+      [...document.querySelectorAll("#app > button")].find(b => b.textContent.startsWith("Download backup"))?.click();
+      localStorage.setItem("lastBackup", Date.now());
+      due.remove();
+    };
+    document.getElementById("totals").after(due);
+  }
   stop = onSnapshot(collection(db, "buybacks"), s => { rows = s.docs.map(d => ({ id: d.id, ...d.data() })); draw(); });
   stopIds = onSnapshot(collection(db, "customerids"), s => { ids = s.docs.map(d => ({ id: d.id, ...d.data() })); draw(); });
 });
