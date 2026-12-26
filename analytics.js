@@ -26,7 +26,7 @@ function draw() {
   const months = Array.from({ length: 12 }, (_, i) => new Date(Date.UTC(y, m - 1 - i, 1)).toISOString().slice(0, 7));
 
   const data = months.map(k => {
-    const made = rows.filter(r => r.start.startsWith(k));
+    const made = rows.filter(r => !r.manual && r.start.startsWith(k));
     const p = pays.filter(x => x.date.startsWith(k));
     const redeemed = p.filter(x => x.type === "redeem"), sold = p.filter(x => x.type === "sell");
     return {
