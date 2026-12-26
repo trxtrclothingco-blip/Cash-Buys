@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cash Buys buybacks</title>
 <link rel="stylesheet" href="style.css">
+<style>#buybacks li{border-top:1px solid var(--line);border-right:1px solid var(--line);border-bottom:1px solid var(--line)}</style>
 </head>
 <body>
 <header><img src="logo.jpeg" alt="Cash Buys logo" width="96" height="96" style="border-radius:50%"><button id="out" hidden>Sign out</button></header>
@@ -32,12 +33,15 @@
     </form>
   </details>
   <input id="search" type="search" placeholder="Search name, phone, email, address or item">
-  <nav id="tabs"></nav>
-  <ul id="list"></ul>
+  <details id="buybacks" class="panel" style="margin-top:1rem"><summary>Buybacks</summary>
+    <nav id="tabs"></nav>
+    <ul id="list"></ul>
+  </details>
 </main>
 <script type="module" src="app.js"></script>
 <script type="module" src="staff.js"></script>
 <script type="module" src="edit.js"></script>
 <script type="module" src="analytics.js"></script>
+<script>document.getElementById("search").addEventListener("input", () => document.getElementById("buybacks").open = true);</script>
 </body>
 </html>
