@@ -1,0 +1,64 @@
+import { getApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getFirestore, collection, doc, getDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const auth = getAuth(getApp()), db = getFirestore(getApp());
+const money = p => "£" + (p / 100).toLocaleString("en-GB", { minimumFractionDigits: 2 });
+const sum = (a, f) => a.reduce((t, x) => t + f(x), 0);
+let stop;
+
+const panel = document.createElement("details");
+panel.className = "panel";
+panel.hidden = true;
+panel.innerHTML = `<summary>Analytics</summary><div></div>`;
+document.getElementById("search").before(panel);
+
+function draw(rows) {
+  const now = new Date().toLocaleDateString("en-CA");
+  const month = now.slice(0, 7);
+  const open = rows.filter(r => r.status === "open");
+  const due = open.filter(r => r.due.startsWith(month));
+  const late = open.filter(r => r.due < now);
+  const pays = rows.flatMap(r => r.payments.map(p => ({ ...p, loan: r.loan })));
+  const [y, m] = month.split("-").map(Number);
+  const months = Array.from({ length: 12 }, (_, i) => new Date(Date.UTC(y, m - 1 - i, 1)).toISOString().slice(0, 7));
+
+  const data = months.map(k => {
+    const made = rows.filter(r => r.start.startsWith(k));
+    const p = pays.filter(x => x.date.startsWith(k));
+    const redeemed = p.filter(x => x.type === "redeem"), sold = p.filter(x => x.type === "sell");
+    return {
+      k, loans: made.length, lent: sum(made, r => r.loan),
+      interest: sum(p.filter(x => x.type === "extend"), x => x.amount) + sum(redeemed, x => x.amount - x.loan),
+      extended: p.filter(x => x.type === "extend").length, redeemed: redeemed.length, sold: sold.length,
+      sales: sum(sold, x => x.amount), profit: sum(sold, x => x.amount - x.loan)
+    };
+  });
+  const top = Math.max(1, ...data.map(d => d.interest + d.profit));
+  const name = k => new Date(k + "-01").toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+
+  panel.querySelector("div").innerHTML = `
+    <h3>Due this month</h3>
+    <p>${due.length} loans, <b>${money(sum(due, r => r.loan + r.interest))}</b> repayable<br>
+      ${money(sum(due, r => r.loan))} loan money, ${money(sum(due, r => r.interest))} interest</p>
+    <h3>Overdue now</h3>
+    <p>${late.length} loans, ${money(sum(late, r => r.loan + r.interest))}</p>
+    <h3>Last 12 months</h3>
+    ${data.map((d, i) => `<details ${i ? "" : "open"}><summary>${name(d.k)}: ${money(d.interest + d.profit)} earned</summary>
+      <div style="height:8px;background:var(--brand);width:${Math.max(0, (d.interest + d.profit) / top * 100)}%"></div>
+      <p>New loans: ${d.loans} (${money(d.lent)} lent)<br>
+      Interest received: ${money(d.interest)}<br>
+      Extended: ${d.extended}, redeemed: ${d.redeemed}, sold: ${d.sold}<br>
+      Sales: ${money(d.sales)} (${money(d.profit)} over loan amount)</p></details>`).join("")}`;
+}
+
+onAuthStateChanged(auth, async user => {
+  stop?.();
+  panel.hidden = true;
+  panel.querySelector("div").innerHTML = "";
+  if (!user) return;
+  const me = await getDoc(doc(db, "staff", user.uid)).catch(() => null);
+  if (auth.currentUser !== user || me?.data()?.role !== "owner") return;
+  panel.hidden = false;
+  stop = onSnapshot(collection(db, "buybacks"), s => draw(s.docs.map(d => d.data())));
+});
