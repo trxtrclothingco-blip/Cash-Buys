@@ -5,7 +5,9 @@ import { getFirestore, collection, doc, getDoc, onSnapshot } from "https://www.g
 const auth = getAuth(getApp()), db = getFirestore(getApp());
 const money = p => "£" + (p / 100).toLocaleString("en-GB", { minimumFractionDigits: 2 });
 const sum = (a, f) => a.reduce((t, x) => t + f(x), 0);
-let stop;
+let stop, stopIds, rows = [], ids = [];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const uk = d => d.split("-").reverse().join("/");
 
 const panel = document.createElement("details");
 panel.className = "panel";
@@ -13,7 +15,7 @@ panel.hidden = true;
 panel.innerHTML = `<summary>Analytics</summary><div></div>`;
 document.getElementById("search").before(panel);
 
-function draw(rows) {
+function draw() {
   const now = new Date().toLocaleDateString("en-CA");
   const month = now.slice(0, 7);
   const open = rows.filter(r => r.status === "open");
@@ -42,6 +44,17 @@ function draw(rows) {
   const byMonth = [...new Set(open.map(r => r.due.slice(0, 7)))].sort()
     .map(k => `${name(k)}: <b>${repay(open.filter(r => r.due.startsWith(k)))}</b>`).join("<br>");
 
+  const what = { extend: "Extended", redeem: "Redeemed", sell: "Sold" };
+  const activity = rows.flatMap(r => r.payments.map(p => ({ ...p, r })))
+    .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 100)
+    .map(a => `<p><b>${what[a.type]}</b> by ${esc(a.by || "not recorded")}, ${uk(a.date)}<br>
+      ${esc(a.r.name)}, ${esc(a.r.item)} (${a.r.id.slice(0, 6)}), ${money(a.amount)}</p>`).join("");
+  const idList = ids.map(i => {
+    const r = rows.find(x => x.phone.replace(/\D/g, "") === i.id);
+    return `<p><b>${esc(r?.name || "Unknown")}</b>, ${esc(r?.phone || i.id)}<br>
+      ${esc(i.type)} ending ${esc(i.last4)}, checked by ${esc(i.by)} ${i.at ? i.at.toDate().toLocaleDateString("en-GB") : ""}</p>`;
+  }).join("");
+
   panel.querySelector("div").innerHTML = `
     <h3>Total amount due</h3>
     <p>${open.length} open loans, <b>${repay(open)}</b><br>
@@ -60,16 +73,22 @@ function draw(rows) {
       <p>New loans: ${d.loans} (${money(d.lent)} lent)<br>
       Interest received: ${money(d.interest)}<br>
       Extended: ${d.extended}, redeemed: ${d.redeemed}, sold: ${d.sold}<br>
-      Sales: ${money(d.sales)} (${money(d.profit)} over loan amount)</p></details>`).join("")}`;
+      Sales: ${money(d.sales)} (${money(d.profit)} over loan amount)</p></details>`).join("")}
+    <details><summary>Who extended, redeemed and sold (latest 100)</summary>${activity || "<p>Nothing yet.</p>"}</details>
+    <details><summary>Customer ID records (${ids.length})</summary>${idList || "<p>None yet.</p>"}</details>`;
 }
 
 onAuthStateChanged(auth, async user => {
   stop?.();
+  stopIds?.();
+  rows = [];
+  ids = [];
   panel.hidden = true;
   panel.querySelector("div").innerHTML = "";
   if (!user) return;
   const me = await getDoc(doc(db, "staff", user.uid)).catch(() => null);
   if (auth.currentUser !== user || me?.data()?.role !== "owner") return;
   panel.hidden = false;
-  stop = onSnapshot(collection(db, "buybacks"), s => draw(s.docs.map(d => d.data())));
+  stop = onSnapshot(collection(db, "buybacks"), s => { rows = s.docs.map(d => ({ id: d.id, ...d.data() })); draw(); });
+  stopIds = onSnapshot(collection(db, "customerids"), s => { ids = s.docs.map(d => ({ id: d.id, ...d.data() })); draw(); });
 });
