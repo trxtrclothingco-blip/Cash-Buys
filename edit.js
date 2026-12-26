@@ -1,6 +1,6 @@
 import { getApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, collection, doc, getDoc, getDocs, runTransaction, serverTimestamp, query, orderBy } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getFirestore, collection, doc, getDoc, getDocs, runTransaction, writeBatch, serverTimestamp, query, orderBy } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const auth = getAuth(getApp()), db = getFirestore(getApp());
 const list = document.getElementById("list");
@@ -22,6 +22,9 @@ const open = html => {
 function decorate() {
   if (!me) return;
   for (const li of list.children) {
+    const add = li.querySelector("[data-new]");
+    if (add && me.role === "owner" && !li.querySelector("[data-editcust]"))
+      add.insertAdjacentHTML("afterend", `<button data-editcust="${esc(add.dataset.new)}">Edit details</button>`);
     const t = [...li.textContent.matchAll(/\(ticket (\w{6})\)/g)].pop();
     if (!t || li.querySelector("[data-history]")) continue;
     li.insertAdjacentHTML("beforeend",
@@ -75,10 +78,10 @@ async function edit(ticket) {
         if (!same) throw new Error("changed");
         const after = { ...before, ...changes, lastEdit: log.id };
         t.update(ref, { ...changes, lastEdit: log.id });
-        t.set(log, { before, after, by: auth.currentUser.uid, byName: me.name, reason: f.namedItem("reason").value.trim(), at: serverTimestamp() });
+        t.set(log, { before, after, by: auth.currentUser.uid, byName: me.name || auth.currentUser.email, reason: f.namedItem("reason").value.trim(), at: serverTimestamp() });
       });
       box.close();
-    } catch { alert("Not saved. Reopen the record and check the rules are published."); }
+    } catch (err) { alert("Not saved: " + (err.code || err.message)); }
   };
 }
 
@@ -99,7 +102,32 @@ async function history(ticket) {
   }).join("") || "<p>No edits yet.</p>"));
 }
 
+// Change a customer's address and email on all of their records
+async function editCustomer(k) {
+  const mine = (await getDocs(collection(db, "buybacks"))).docs
+    .filter(d => !d.data().manual && d.data().phone.replace(/\D/g, "") === k);
+  const c = mine[0].data();
+  open(`<form><h3>Edit ${esc(c.name)}</h3>
+    <label>Address <input name="address" value="${esc(c.address)}"></label>
+    <label>Email <input name="email" type="email" value="${esc(c.email)}"></label>
+    <button class="main">Save details</button></form>`);
+  box.querySelector("form").onsubmit = async e => {
+    e.preventDefault();
+    const changes = { address: e.target.elements.address.value.trim(), email: e.target.elements.email.value.trim() };
+    const batch = writeBatch(db);
+    for (const d of mine) {
+      const before = d.data(), log = doc(collection(d.ref, "history"));
+      batch.update(d.ref, { ...changes, lastEdit: log.id });
+      batch.set(log, { before, after: { ...before, ...changes, lastEdit: log.id }, by: auth.currentUser.uid,
+        byName: me.name || auth.currentUser.email, reason: "Customer details updated", at: serverTimestamp() });
+    }
+    try { await batch.commit(); box.close(); }
+    catch (err) { alert("Not saved: " + (err.code || err.message)); }
+  };
+}
+
 list.addEventListener("click", e => {
+  if (e.target.dataset.editcust !== undefined) editCustomer(e.target.dataset.editcust).catch(() => alert("Could not open the customer."));
   const { edit: a, history: h } = e.target.dataset;
   if (a) edit(a).catch(() => alert("Could not open the record."));
   if (h) history(h).catch(() => alert("Could not load history. Check the rules."));
