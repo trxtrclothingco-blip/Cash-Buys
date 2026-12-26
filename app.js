@@ -104,7 +104,7 @@ function render() {
   const open = rows.filter(TABS.Open);
   $("totals").textContent = `${open.length} open, ${money(open.reduce((s, r) => s + r.loan, 0))} out on loan`;
   $("tabs").innerHTML = [...Object.keys(TABS), "Customers"].map(k =>
-    `<button class="${k === tab ? "on" : ""}" data-tab="${k}">${k} (${TABS[k] ? rows.filter(TABS[k]).length : new Set(rows.map(key)).size})</button>`).join("");
+    `<button class="${k === tab ? "on" : ""}" data-tab="${k}">${k} (${TABS[k] ? rows.filter(TABS[k]).length : new Set(rows.filter(r => !r.manual).map(key)).size})</button>`).join("");
   const q = $("search").value.toLowerCase();
   const match = r => `${r.name} ${r.phone} ${r.email || ""} ${r.address || ""} ${r.item} ${r.id.slice(0, 6)}`.toLowerCase().includes(q);
   const byDue = (a, b) => a.due.localeCompare(b.due);
@@ -117,18 +117,27 @@ function render() {
       <p>${live.length} open, ${money(live.reduce((s, r) => s + r.loan + r.interest, 0))} repayable</p>
       <button data-new="${esc(cust)}">New buyback</button><button data-cust="">Back</button></li>` + all.map(card).join("");
   } else if (tab === "Customers") {
-    const people = new Map(rows.filter(match).map(r => [key(r), r]));
+    const people = new Map(rows.filter(r => !r.manual && match(r)).map(r => [key(r), r]));
     html = [...people].sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([k, r]) => {
       const live = rows.filter(x => key(x) === k && TABS.Open(x));
       const late = live.filter(TABS.Overdue).length;
       return `<li class="${late ? "late" : ""}"><button data-cust="${esc(k)}">${esc(r.name)}</button>
         <p>${esc(r.phone)}. ${live.length} open, <span class="status">${late} overdue</span></p></li>`;
     }).join("");
-  } else html = rows.filter(TABS[tab]).filter(match).sort(byDue).map(card).join("");
+  } else {
+    const shown = rows.filter(TABS[tab]).filter(match).sort(byDue);
+    html = shown.map(card).join("");
+    if (tab === "Stock") html = `<li><b>${shown.length} items in stock, cost ${money(shown.reduce((s, r) => s + r.loan, 0))}</b></li>` + html;
+  }
   $("list").innerHTML = html || "<li>Nothing here.</li>";
 }
 
 function card(r) {
+  if (r.manual) return `<li>
+      <p><b>${esc(r.item)}</b> (ticket ${r.id.slice(0, 6)})</p>
+      <p>Shop stock. Cost ${money(r.loan)}, added ${nice(r.start)}. ${r.status === "sold" ? "Sold" : "In stock"}</p>
+      ${r.status === "stock" ? `<button data-act="sell" data-id="${r.id}">Mark sold</button>` : ""}
+    </li>`;
     const n = daysLeft(r.due), isOpen = r.status === "open";
     const cls = !isOpen ? "" : n < 0 ? "late" : n <= SOON ? "soon" : "";
     const status = !isOpen ? r.status : n < 0 ? `${-n} days overdue` : n === 0 ? "Due today" : `${n} days left`;
@@ -157,7 +166,7 @@ function pick(k) {
 }
 add.find.oninput = () => {
   const q = add.find.value.trim().toLowerCase();
-  const people = new Map(rows.filter(r => q && `${r.name} ${r.phone} ${r.address || ""}`.toLowerCase().includes(q)).map(r => [key(r), r]));
+  const people = new Map(rows.filter(r => !r.manual && q && `${r.name} ${r.phone} ${r.address || ""}`.toLowerCase().includes(q)).map(r => [key(r), r]));
   $("found").innerHTML = [...people].slice(0, 6).map(([k, r]) =>
     `<button type="button" data-pick="${esc(k)}" style="display:block;width:100%;text-align:left">${esc(r.name)}, ${esc((r.address || "no address").split(",")[0])}, ${esc(r.phone)}</button>`).join("");
 };
@@ -169,6 +178,33 @@ $("list").addEventListener("click", e => {
   add.closest("details").open = true;
   add.scrollIntoView();
 });
+
+// Add stock that didn't come from a buyback
+add.closest("details").insertAdjacentHTML("afterend", `<details class="panel"><summary>Add stock</summary>
+  <form id="addStock">
+    <label>Item (include serial or IMEI) <input name="item" required></label>
+    <label>Cost to you £ (each) <input name="cost" type="number" min="0" step="0.01" required></label>
+    <label>Quantity <input name="qty" type="number" min="1" max="50" step="1" value="1" required></label>
+    <button class="main">Save to stock</button>
+  </form></details>`);
+$("addStock").onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target, button = f.querySelector("button");
+  button.disabled = true;
+  try {
+    for (let i = 0; i < Number(f.qty.value); i++) await addDoc(collection(db, "buybacks"), {
+      manual: true, name: "Shop stock", phone: "-", email: "", address: "", item: f.item.value.trim(),
+      loan: Math.round(f.cost.value * 100), interest: 0, start: today(), due: today(),
+      status: "stock", payments: [], created: serverTimestamp()
+    });
+    f.reset();
+    f.closest("details").open = false;
+    tab = "Stock";
+    cust = null;
+    render();
+  } catch { alert("Could not save all items. Check the Stock tab before trying again."); }
+  button.disabled = false;
+};
 
 $("search").oninput = () => { cust = null; render(); };
 $("tabs").onclick = e => { if (e.target.dataset.tab) { tab = e.target.dataset.tab; cust = null; render(); } };
