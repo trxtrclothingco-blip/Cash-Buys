@@ -37,7 +37,18 @@ function draw(rows) {
   const top = Math.max(1, ...data.map(d => d.interest + d.profit));
   const name = k => new Date(k + "-01").toLocaleDateString("en-GB", { month: "long", year: "numeric" });
 
+  const repay = a => money(sum(a, r => r.loan + r.interest));
+  const fees = sum(pays.filter(x => x.type === "extend"), x => x.amount);
+  const byMonth = [...new Set(open.map(r => r.due.slice(0, 7)))].sort()
+    .map(k => `${name(k)}: <b>${repay(open.filter(r => r.due.startsWith(k)))}</b>`).join("<br>");
+
   panel.querySelector("div").innerHTML = `
+    <h3>Total amount due</h3>
+    <p>${open.length} open loans, <b>${repay(open)}</b><br>
+      ${money(sum(open, r => r.loan))} lent + ${money(sum(open, r => r.interest))} interest</p>
+    <p>Extension fees collected: <b>${money(fees)}</b></p>
+    <h3>Due by month</h3>
+    <p>${byMonth || "Nothing due."}</p>
     <h3>Due this month</h3>
     <p>${due.length} loans, <b>${money(sum(due, r => r.loan + r.interest))}</b> repayable<br>
       ${money(sum(due, r => r.loan))} loan money, ${money(sum(due, r => r.interest))} interest</p>
