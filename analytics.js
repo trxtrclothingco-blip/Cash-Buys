@@ -5,7 +5,7 @@ import { getFirestore, collection, doc, getDoc, onSnapshot } from "https://www.g
 const auth = getAuth(getApp()), db = getFirestore(getApp());
 const money = p => "£" + (p / 100).toLocaleString("en-GB", { minimumFractionDigits: 2 });
 const sum = (a, f) => a.reduce((t, x) => t + f(x), 0);
-let stop, stopIds, rows = [], ids = [];
+let stop, stopIds, rows = [], ids = [], year = "";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const uk = d => d.split("-").reverse().join("/");
 
@@ -23,7 +23,10 @@ function draw() {
   const late = open.filter(r => r.due < now);
   const pays = rows.flatMap(r => r.payments.map(p => ({ ...p, loan: r.loan })));
   const [y, m] = month.split("-").map(Number);
-  const months = Array.from({ length: 12 }, (_, i) => new Date(Date.UTC(y, m - 1 - i, 1)).toISOString().slice(0, 7));
+  const months = year
+    ? Array.from({ length: 12 }, (_, i) => `${year}-${String(12 - i).padStart(2, "0")}`).filter(k => k <= month)
+    : Array.from({ length: 12 }, (_, i) => new Date(Date.UTC(y, m - 1 - i, 1)).toISOString().slice(0, 7));
+  const years = [...new Set([month, ...rows.map(r => r.start), ...pays.map(p => p.date)].map(d => d.slice(0, 4)))].sort().reverse();
 
   const data = months.map(k => {
     const made = rows.filter(r => !r.manual && r.start.startsWith(k));
@@ -67,7 +70,10 @@ function draw() {
       ${money(sum(due, r => r.loan))} loan money, ${money(sum(due, r => r.interest))} interest</p>
     <h3>Overdue now</h3>
     <p>${late.length} loans, ${money(sum(late, r => r.loan + r.interest))}</p>
-    <h3>Last 12 months</h3>
+    <h3>Monthly figures</h3>
+    <label>Show <select id="year"><option value="">Last 12 months</option>
+      ${years.map(v => `<option ${v === year ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+    <p>Total earned: <b>${money(sum(data, d => d.interest + d.profit))}</b>, lent: <b>${money(sum(data, d => d.lent))}</b></p>
     ${data.map((d, i) => `<details ${i ? "" : "open"}><summary>${name(d.k)}: ${money(d.interest + d.profit)} earned</summary>
       <div style="height:8px;background:var(--brand);width:${Math.max(0, (d.interest + d.profit) / top * 100)}%"></div>
       <p>New loans: ${d.loans} (${money(d.lent)} lent)<br>
@@ -77,6 +83,10 @@ function draw() {
     <details><summary>Who extended, redeemed and sold (latest 100)</summary>${activity || "<p>Nothing yet.</p>"}</details>
     <details><summary>Customer ID records (${ids.length})</summary>${idList || "<p>None yet.</p>"}</details>`;
 }
+
+panel.addEventListener("change", e => {
+  if (e.target.id === "year") { year = e.target.value; draw(); }
+});
 
 onAuthStateChanged(auth, async user => {
   stop?.();
