@@ -70,7 +70,8 @@ async function act(id, type) {
   const r = rows.find(x => x.id === id);
   const amount = type === "extend" ? r.interest : type === "redeem" ? r.loan + r.interest : 0;
   let msg = type === "extend" ? `Take ${money(amount)} interest and extend ${TERM} days?`
-    : type === "redeem" ? `Take ${money(amount)} and return the item?` : "Mark this item as sold?";
+    : type === "redeem" ? `Take ${money(amount)} and return the item?`
+    : type === "stock" ? "Move this unredeemed item into stock?" : "Mark this item as sold?";
   if (!confirm(msg)) return;
   let sale = 0;
   if (type === "sell") {
@@ -81,10 +82,10 @@ async function act(id, type) {
   try {
     await runTransaction(db, async t => {
       const d = (await t.get(ref)).data();
-      if (d.status !== "open" || d.due !== r.due) throw new Error("changed");
-      const change = { payments: [...d.payments, { type, amount: type === "sell" ? sale : amount, date: today() }] };
+      if (d.status !== (type === "sell" ? "stock" : "open") || d.due !== r.due) throw new Error("changed");
+      const change = { payments: [...d.payments, { type, amount: type === "sell" ? sale : amount, date: today(), by: auth.currentUser.email }] };
       if (type === "extend") change.due = addDays(d.due, TERM);
-      else change.status = type === "redeem" ? "redeemed" : "sold";
+      else change.status = { redeem: "redeemed", stock: "stock", sell: "sold" }[type];
       t.update(ref, change);
     });
   } catch { alert("Not saved. Check the record and your connection."); }
@@ -94,7 +95,9 @@ const TABS = {
   Open: r => r.status === "open",
   "Due soon": r => r.status === "open" && daysLeft(r.due) >= 0 && daysLeft(r.due) <= SOON,
   Overdue: r => r.status === "open" && daysLeft(r.due) < 0,
-  Closed: r => r.status !== "open"
+  Redeemed: r => r.status === "redeemed",
+  Stock: r => r.status === "stock",
+  Sold: r => r.status === "sold"
 };
 
 function render() {
@@ -112,7 +115,7 @@ function render() {
     html = `<li><p><b>${esc(c.name || "")}</b>, ${esc(c.phone || "")}</p>
       <p>${esc(c.email || "No email")}</p><p>${esc(c.address || "No address")}</p>
       <p>${live.length} open, ${money(live.reduce((s, r) => s + r.loan + r.interest, 0))} repayable</p>
-      <button data-cust="">Back</button></li>` + all.map(card).join("");
+      <button data-new="${esc(cust)}">New buyback</button><button data-cust="">Back</button></li>` + all.map(card).join("");
   } else if (tab === "Customers") {
     const people = new Map(rows.filter(match).map(r => [key(r), r]));
     html = [...people].sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([k, r]) => {
@@ -129,6 +132,7 @@ function card(r) {
     const n = daysLeft(r.due), isOpen = r.status === "open";
     const cls = !isOpen ? "" : n < 0 ? "late" : n <= SOON ? "soon" : "";
     const status = !isOpen ? r.status : n < 0 ? `${-n} days overdue` : n === 0 ? "Due today" : `${n} days left`;
+    const stocked = r.status === "stock";
     const paid = r.payments.filter(p => p.type === "extend");
     return `<li class="${cls}">
       <p><button data-cust="${esc(key(r))}">${esc(r.name)}</button>, <a href="tel:${esc(r.phone)}">${esc(r.phone)}</a></p>
@@ -138,9 +142,33 @@ function card(r) {
       ${paid.length ? `<p>Extended ${paid.length} time(s), ${money(paid.reduce((s, p) => s + p.amount, 0))} interest paid</p>` : ""}
       ${isOpen ? `<button data-act="extend" data-id="${r.id}">Extend</button>
       <button data-act="redeem" data-id="${r.id}">Redeem</button>
-      ${n < 0 ? `<button data-act="sell" data-id="${r.id}">Mark sold</button>` : ""}` : ""}
+      ${n < 0 ? `<button data-act="stock" data-id="${r.id}">Send to stock</button>` : ""}` : ""}
+      ${stocked ? `<button data-act="sell" data-id="${r.id}">Mark sold</button>` : ""}
     </li>`;
 }
+
+// Pick an existing customer on the Add buyback form
+add.insertAdjacentHTML("afterbegin", `<label>Existing customer <input name="find" type="search" placeholder="Name, phone or address"></label><div id="found"></div>`);
+function pick(k) {
+  const c = rows.find(r => key(r) === k);
+  for (const f of ["name", "phone", "email", "address"]) add[f].value = c[f] || "";
+  add.find.value = "";
+  $("found").innerHTML = "";
+}
+add.find.oninput = () => {
+  const q = add.find.value.trim().toLowerCase();
+  const people = new Map(rows.filter(r => q && `${r.name} ${r.phone} ${r.address || ""}`.toLowerCase().includes(q)).map(r => [key(r), r]));
+  $("found").innerHTML = [...people].slice(0, 6).map(([k, r]) =>
+    `<button type="button" data-pick="${esc(k)}" style="display:block;width:100%;text-align:left">${esc(r.name)}, ${esc((r.address || "no address").split(",")[0])}, ${esc(r.phone)}</button>`).join("");
+};
+$("found").onclick = e => { if (e.target.dataset.pick !== undefined) pick(e.target.dataset.pick); };
+$("list").addEventListener("click", e => {
+  const k = e.target.dataset.new;
+  if (k === undefined) return;
+  pick(k);
+  add.closest("details").open = true;
+  add.scrollIntoView();
+});
 
 $("search").oninput = () => { cust = null; render(); };
 $("tabs").onclick = e => { if (e.target.dataset.tab) { tab = e.target.dataset.tab; cust = null; render(); } };
