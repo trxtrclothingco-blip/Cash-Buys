@@ -21,6 +21,8 @@
     <form id="add">
       <label>Customer name <input name="name" required></label>
       <label>Phone <input name="phone" type="tel" required></label>
+      <label>Email <input name="email" type="email"></label>
+      <label>Address <input name="address"></label>
       <label>Item (include serial or IMEI) <input name="item" required></label>
       <label>Loan amount £ <input name="loan" type="number" min="1" step="0.01" required></label>
       <label>Interest % per 30 days <input name="rate" type="number" min="0" step="0.1" value="20" required></label>
@@ -29,10 +31,9 @@
       <button class="main">Save buyback</button>
     </form>
   </details>
-  <input id="search" type="search" placeholder="Search name, phone, item or ticket">
+  <input id="search" type="search" placeholder="Search name, phone, email, address or item">
   <nav id="tabs"></nav>
   <ul id="list"></ul>
 </main>
 <script type="module" src="app.js"></script>
 </body>
-</html>
