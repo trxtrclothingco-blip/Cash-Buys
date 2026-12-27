@@ -5,7 +5,7 @@ import { getFirestore, collection, doc, getDoc, onSnapshot } from "https://www.g
 const auth = getAuth(getApp()), db = getFirestore(getApp());
 const money = p => "£" + (p / 100).toLocaleString("en-GB", { minimumFractionDigits: 2 });
 const sum = (a, f) => a.reduce((t, x) => t + f(x), 0);
-let stop, stopIds, rows = [], ids = [], year = "";
+let stop, stopIds, rows = [], ids = [], year = "", view = "Overview";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const uk = d => d.split("-").reverse().join("/");
 
@@ -51,38 +51,51 @@ function draw() {
   const activity = rows.flatMap(r => r.payments.map(p => ({ ...p, r })))
     .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 100)
     .map(a => `<p><b>${what[a.type]}</b> by ${esc(a.by || "not recorded")}, ${uk(a.date)}<br>
-      ${esc(a.r.name)}, ${esc(a.r.item)} (${a.r.id.slice(0, 6)}), ${money(a.amount)}</p>`).join("");
+      ${esc(a.r.name)}, ${esc(a.r.item)} (${a.r.no ? "CB#" + a.r.no : a.r.id.slice(0, 6)}), ${money(a.amount)}</p>`).join("");
   const idList = ids.map(i => {
     const r = rows.find(x => x.phone.replace(/\D/g, "") === i.id);
     return `<p><b>${esc(r?.name || "Unknown")}</b>, ${esc(r?.phone || i.id)}<br>
       ${esc(i.type)} ending ${esc(i.last4)}, checked by ${esc(i.by)} ${i.at ? i.at.toDate().toLocaleDateString("en-GB") : ""}</p>`;
   }).join("");
 
-  panel.querySelector("div").innerHTML = `
-    <h3>Total amount due</h3>
-    <p>${open.length} open loans, <b>${repay(open)}</b><br>
-      ${money(sum(open, r => r.loan))} lent + ${money(sum(open, r => r.interest))} interest</p>
-    <p>Extension fees collected: <b>${money(fees)}</b></p>
-    <h3>Due by month</h3>
-    <p>${byMonth || "Nothing due."}</p>
-    <h3>Due this month</h3>
-    <p>${due.length} loans, <b>${money(sum(due, r => r.loan + r.interest))}</b> repayable<br>
-      ${money(sum(due, r => r.loan))} loan money, ${money(sum(due, r => r.interest))} interest</p>
-    <h3>Overdue now</h3>
-    <p>${late.length} loans, ${money(sum(late, r => r.loan + r.interest))}</p>
-    <h3>Monthly figures</h3>
-    <label>Show <select id="year"><option value="">Last 12 months</option>
-      ${years.map(v => `<option ${v === year ? "selected" : ""}>${v}</option>`).join("")}</select></label>
-    <p>Total earned: <b>${money(sum(data, d => d.interest + d.profit))}</b>, lent: <b>${money(sum(data, d => d.lent))}</b></p>
-    ${data.map((d, i) => `<details ${i ? "" : "open"}><summary>${name(d.k)}: ${money(d.interest + d.profit)} earned</summary>
-      <div style="height:8px;background:var(--brand);width:${Math.max(0, (d.interest + d.profit) / top * 100)}%"></div>
-      <p>New loans: ${d.loans} (${money(d.lent)} lent)<br>
-      Interest received: ${money(d.interest)}<br>
-      Extended: ${d.extended}, redeemed: ${d.redeemed}, sold: ${d.sold}<br>
-      Sales: ${money(d.sales)} (${money(d.profit)} over loan amount)</p></details>`).join("")}
-    <details><summary>Who extended, redeemed and sold (latest 100)</summary>${activity || "<p>Nothing yet.</p>"}</details>
-    <details><summary>Customer ID records (${ids.length})</summary>${idList || "<p>None yet.</p>"}</details>`;
+  const tile = (label, value, note = "") => `<div class="tile"><small>${label}</small><b>${value}</b><small>${note}</small></div>`;
+  const line = (label, value) => `<div class="row"><span>${label}</span><b>${value}</b></div>`;
+  const views = {
+    Overview: `<div class="tiles">
+        ${tile("Total due", repay(open), open.length + " open loans")}
+        ${tile("Due this month", repay(due), due.length + " loans")}
+        ${tile("Overdue", repay(late), late.length + " loans")}
+        ${tile("Extension fees", money(fees), "collected")}</div>
+      <section><h3>What is owed</h3>${line("Money lent", money(sum(open, r => r.loan)))}${line("Interest", money(sum(open, r => r.interest)))}</section>
+      <section><h3>Due by month</h3>${[...new Set(open.map(r => r.due.slice(0, 7)))].sort()
+        .map(k => line(name(k), repay(open.filter(r => r.due.startsWith(k))))).join("") || "<p>Nothing due.</p>"}</section>`,
+    Monthly: `<label>Show <select id="year"><option value="">Last 12 months</option>
+        ${years.map(v => `<option ${v === year ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+      <div class="tiles">${tile("Earned", money(sum(data, d => d.interest + d.profit)))}${tile("Lent", money(sum(data, d => d.lent)))}</div>
+      ${data.map((d, i) => `<details class="month" ${i ? "" : "open"}><summary>${name(d.k)}: ${money(d.interest + d.profit)}</summary>
+        <div class="bar" style="width:${Math.max(0, (d.interest + d.profit) / top * 100)}%"></div>
+        ${line("New loans", d.loans)}${line("Money lent", money(d.lent))}${line("Interest received", money(d.interest))}
+        ${line("Extended", d.extended)}${line("Redeemed", d.redeemed)}${line("Sold", d.sold)}
+        ${line("Sales", money(d.sales))}${line("Sales over loan amount", money(d.profit))}</details>`).join("")}`,
+    Activity: activity || "<p>Nothing yet.</p>",
+    "ID records": idList || "<p>None yet.</p>"
+  };
+  panel.querySelector("div").innerHTML = `<div class="atabs">${Object.keys(views)
+    .map(v => `<button data-view="${v}" class="${v === view ? "on" : ""}">${v}</button>`).join("")}</div>
+    <div class="view">${views[view]}</div>`;
 }
+
+document.head.insertAdjacentHTML("beforeend", `<style>
+.atabs{display:grid;grid-template-columns:1fr 1fr;gap:.4rem;margin:.8rem 0}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:.5rem;margin-bottom:.8rem}
+.tile,.view section,.view .month,.view>p{border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:.7rem;margin:0 0 .6rem}
+.tile{margin:0;min-width:0}.tile small{display:block}.tile b{display:block;font-size:1.25rem;color:var(--brand);overflow-wrap:anywhere}
+.row{display:flex;justify-content:space-between;gap:.6rem;padding:.4rem 0;border-top:1px solid var(--line)}
+.bar{height:8px;background:var(--brand);border-radius:4px;margin:.5rem 0}
+</style>`);
+panel.addEventListener("click", e => {
+  if (e.target.dataset.view) { view = e.target.dataset.view; draw(); }
+});
 
 panel.addEventListener("change", e => {
   if (e.target.id === "year") { year = e.target.value; draw(); }
