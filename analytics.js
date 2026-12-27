@@ -56,7 +56,7 @@ function draw() {
       ${esc(a.r.name)}, ${esc(a.r.item)} (${a.r.no ? "CB#" + a.r.no : a.r.id.slice(0, 6)}), ${money(a.amount)}</p>`).join("");
   const idList = ids.map(i => {
     const r = rows.find(x => x.phone.replace(/\D/g, "") === i.id);
-    return `<p><b>${esc(r?.name || "Unknown")}</b>, ${esc(r?.phone || i.id)}<br>
+    return `<p><b>${esc(r?.name || "Unknown")}</b>, ${esc(r?.phone || i.id)}<br><b style="color:var(--brand)">&#10004; ID verified</b><br>
       ${esc(i.type)} ending ${esc(i.last4)}, checked by ${esc(i.by)} ${i.at ? i.at.toDate().toLocaleDateString("en-GB") : ""}</p>`;
   }).join("");
 
