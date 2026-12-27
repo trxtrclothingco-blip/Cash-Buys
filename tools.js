@@ -50,10 +50,11 @@ banner.onclick = e => {
 };
 
 // Printing
-const print = html => {
-  sheet.innerHTML = `<nav><button data-print>Print</button><button data-shut>Close</button></nav><h2>${esc(SHOP.name)}</h2><p>${esc(SHOP.address)}, ${esc(SHOP.phone)}</p>` + html;
+const print = (html, bare) => {
+  sheet.innerHTML = `<nav><button data-print>Print</button><button data-shut>Close</button></nav>` + (bare ? "" : `<h2>${esc(SHOP.name)}</h2><p>${esc(SHOP.address)}, ${esc(SHOP.phone)}</p>`) + html;
   sheet.classList.add("show");
   sheet.scrollTop = 0;
+  window.print(); // opens the printer screen
 };
 sheet.onclick = e => {
   if (e.target.dataset.print !== undefined) window.print();
@@ -118,6 +119,42 @@ function stockReceipt(r) {
   till.showModal();
 }
 
+// Names longer than 24 characters get a landscape label
+const labelHtml = (r, title, price) => {
+  const wide = title.trim().length > 24;
+  return `<div style="width:${wide ? 100 : 60}mm;max-width:100%;margin:4mm auto;padding:4mm;border:1.2mm solid #000;background:#fff;color:#000;text-align:center;font-family:Arial,sans-serif;display:flex;flex-direction:${wide ? "row" : "column"};align-items:center;gap:3mm;break-inside:avoid;-webkit-print-color-adjust:exact;print-color-adjust:exact">
+    <img src="logo.jpeg" alt="Cash Buys" style="width:${wide ? "40%" : "100%"};display:block">
+    <div style="flex:1;min-width:0;width:100%">
+      <div style="font-size:${wide ? 18 : 22}px;text-transform:uppercase;overflow-wrap:anywhere">${esc(title.trim())}</div>
+      <div style="font-size:${wide ? 52 : 64}px;line-height:1.1;color:#e8332a">£${price % 100 ? (price / 100).toFixed(2) : price / 100}</div>
+      <div style="font-size:9px;margin-top:2mm">${esc(SHOP.address)}<br>Ref ${esc(ref(r))}</div>
+    </div></div>`;
+};
+
+function labelForm(r) {
+  till.innerHTML = `<form><h3>Label ${esc(ref(r))}</h3>
+    <label>Item name <input name="title" required maxlength="80" value="${esc(r.item)}"></label>
+    <label>Price £ <input name="price" type="number" min="0.01" step="0.01" required value="${r.price ? r.price / 100 : ""}"></label>
+    <div class="preview" style="margin:.6rem 0"></div>
+    <button class="main">Print label</button> <button type="button">Cancel</button></form>`;
+  till.querySelector('[type="button"]').onclick = () => till.close();
+  const form = till.querySelector("form");
+  const preview = () => form.querySelector(".preview").innerHTML =
+    labelHtml(r, form.elements.title.value, Math.round(form.elements.price.value * 100));
+  form.oninput = preview;
+  preview();
+  form.onsubmit = e => {
+    e.preventDefault();
+    const price = Math.round(e.target.elements.price.value * 100);
+    const title = e.target.elements.title.value.trim();
+    till.close();
+    print(labelHtml(r, title, price), true);
+    // Only owners may save the price to the record
+    if (owner) updateDoc(doc(db, "buybacks", r.id), { price }).catch(() => alert("Label shown, but the price was not saved."));
+  };
+  till.showModal();
+}
+
 const actions = {
   form: r => agreement({ ...r, ref: ref(r) }),
   receipt: r => {
@@ -127,7 +164,7 @@ const actions = {
     const what = { extend: "Extension fee", redeem: "Item bought back", sell: "Item sold", stock: "Moved to stock" }[p.type];
     print(`<h3>Receipt ${esc(ref(r))}</h3><p>${esc(r.item)}</p><p>${what}: <b>${money(p.amount)}</b> on ${nice(p.date)}</p>`);
   },
-  label: r => print(`<h1>${esc(r.item)}</h1><h1>${r.price ? money(r.price) : "£______"}</h1><p>Ref ${esc(ref(r))}</p>`),
+  label: r => labelForm(r),
   price: async r => {
     const v = Math.round(Number(prompt("Asking price £", r.price ? r.price / 100 : "")) * 100);
     if (v > 0) await updateDoc(doc(db, "buybacks", r.id), { price: v });
