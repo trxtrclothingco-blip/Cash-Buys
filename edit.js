@@ -93,6 +93,8 @@ async function history(ticket) {
     const lines = Object.keys(FIELDS)
       .filter(k => (h.before[k] ?? "") !== (h.after[k] ?? ""))
       .map(k => `<li>${FIELDS[k]}: ${esc(show(k, h.before[k]))} changed to ${esc(show(k, h.after[k]))}</li>`);
+    if (h.before.price !== h.after.price)
+      lines.push(`<li>Asking price: ${h.before.price ? show("loan", h.before.price) : "(none)"} changed to ${show("loan", h.after.price)}</li>`);
     const gone = h.before.payments.length - h.after.payments.length;
     if (gone) {
       const p = h.before.payments.at(-1);
