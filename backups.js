@@ -61,7 +61,7 @@ function download(day) {
   const rows = saved.filter(b => b.date === day).sort((a, b) => a.part - b.part).flatMap(b => JSON.parse(b.json));
   const cell = v => { v = String(v ?? ""); if (/^[=+\-@0]/.test(v)) v = "\t" + v; return `"${v.replace(/"/g, '""')}"`; };
   const table = [["Ticket", "Name", "Phone", "Email", "Address", "Item", "Loan", "Interest", "Taken", "Due", "Status", "Payments"],
-    ...rows.map(r => [r.id.slice(0, 6), r.name, r.phone, r.email, r.address, r.item, r.loan / 100, r.interest / 100, r.start, r.due, r.status,
+    ...rows.map(r => [r.no ? "CB#" + r.no : r.id.slice(0, 6), r.name, r.phone, r.email, r.address, r.item, r.loan / 100, r.interest / 100, r.start, r.due, r.status,
       r.payments.map(p => `${p.date} ${p.type} ${p.amount / 100} ${p.by || ""}`).join("; ")])];
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob(["\ufeff" + table.map(r => r.map(cell).join(",")).join("\r\n")], { type: "text/csv" }));
