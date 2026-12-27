@@ -5,7 +5,9 @@ import { getFirestore, collection, doc, getDoc, onSnapshot } from "https://www.g
 const auth = getAuth(getApp()), db = getFirestore(getApp());
 const money = p => "£" + (p / 100).toLocaleString("en-GB", { minimumFractionDigits: 2 });
 const sum = (a, f) => a.reduce((t, x) => t + f(x), 0);
-let stop, stopIds, rows = [], ids = [], year = "", view = "Overview";
+let stop, stopIds, rows = [], ids = [], year = "", view = "Overview", metric = "earned";
+const METRICS = { earned: ["Earned", true], lent: ["Money lent", true], interest: ["Interest received", true], sales: ["Sales", true],
+  loans: ["New loans", false], extended: ["Extensions", false], redeemed: ["Redeemed", false], sold: ["Items sold", false] };
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const uk = d => d.split("-").reverse().join("/");
 
@@ -60,6 +62,8 @@ function draw() {
 
   const tile = (label, value, note = "") => `<div class="tile"><small>${label}</small><b>${value}</b><small>${note}</small></div>`;
   const line = (label, value) => `<div class="row"><span>${label}</span><b>${value}</b></div>`;
+  const value = d => metric === "earned" ? d.interest + d.profit : d[metric];
+  const show = v => METRICS[metric][1] ? money(v) : String(v);
   const views = {
     Overview: `<div class="tiles">
         ${tile("Total due", repay(open), open.length + " open loans")}
@@ -77,12 +81,18 @@ function draw() {
         ${line("New loans", d.loans)}${line("Money lent", money(d.lent))}${line("Interest received", money(d.interest))}
         ${line("Extended", d.extended)}${line("Redeemed", d.redeemed)}${line("Sold", d.sold)}
         ${line("Sales", money(d.sales))}${line("Sales over loan amount", money(d.profit))}</details>`).join("")}`,
+    Graph: `<label>Figure <select id="metric">${Object.entries(METRICS).map(([k, m]) => `<option value="${k}" ${k === metric ? "selected" : ""}>${m[0]}</option>`).join("")}</select></label>
+      <label>Period <select id="year"><option value="">Last 12 months</option>${years.map(v => `<option ${v === year ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+      <canvas width="720" height="420" style="width:100%;border-radius:12px"></canvas>
+      <p><button id="exportGraph">Export graph</button></p>
+      <section><h3>Timeline</h3>${[...data].reverse().map(d => line(name(d.k), show(value(d)))).join("")}</section>`,
     Activity: activity || "<p>Nothing yet.</p>",
     "ID records": idList || "<p>None yet.</p>"
   };
   panel.querySelector("div").innerHTML = `<div class="atabs">${Object.keys(views)
     .map(v => `<button data-view="${v}" class="${v === view ? "on" : ""}">${v}</button>`).join("")}</div>
     <div class="view">${views[view]}</div>`;
+  if (view === "Graph") chart([...data].reverse(), value, show);
 }
 
 document.head.insertAdjacentHTML("beforeend", `<style>
@@ -93,12 +103,40 @@ document.head.insertAdjacentHTML("beforeend", `<style>
 .row{display:flex;justify-content:space-between;gap:.6rem;padding:.4rem 0;border-top:1px solid var(--line)}
 .bar{height:8px;background:var(--brand);border-radius:4px;margin:.5rem 0}
 </style>`);
+// Bar chart, oldest month on the left
+function chart(data, value, show) {
+  const c = panel.querySelector("canvas"), g = c.getContext("2d");
+  const top = Math.max(1, ...data.map(value)), low = Math.min(0, ...data.map(value));
+  const zero = 70 + 280 * top / (top - low), step = 690 / data.length;
+  g.fillStyle = "#fff"; g.fillRect(0, 0, 720, 420);
+  g.fillStyle = "#111"; g.textAlign = "left"; g.font = "bold 20px sans-serif";
+  g.fillText(`Cash Buys: ${METRICS[metric][0]}, ${year || "last 12 months"}`, 16, 30);
+  g.fillRect(16, zero, 690, 1);
+  g.textAlign = "center";
+  data.forEach((d, i) => {
+    const x = 16 + i * step, v = value(d), h = 280 * Math.abs(v) / (top - low);
+    g.fillStyle = v < 0 ? "#b3261e" : "#0f5c4a";
+    g.fillRect(x + step * .15, v < 0 ? zero : zero - h, step * .7, h);
+    g.fillStyle = "#111"; g.font = "12px sans-serif";
+    if (v) g.fillText(show(v), x + step / 2, v < 0 ? zero + h + 14 : zero - h - 6, step);
+    g.fillText(new Date(d.k + "-01").toLocaleDateString("en-GB", { month: "short" }), x + step / 2, 390);
+    g.fillText(d.k.slice(0, 4), x + step / 2, 406);
+  });
+}
+
 panel.addEventListener("click", e => {
+  if (e.target.id === "exportGraph") panel.querySelector("canvas").toBlob(blob => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `cash-buys-${metric}-${year || "last-12-months"}.png`;
+    a.click();
+  });
   if (e.target.dataset.view) { view = e.target.dataset.view; draw(); }
 });
 
 panel.addEventListener("change", e => {
   if (e.target.id === "year") { year = e.target.value; draw(); }
+  if (e.target.id === "metric") { metric = e.target.value; draw(); }
 });
 
 onAuthStateChanged(auth, async user => {
