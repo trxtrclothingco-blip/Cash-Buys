@@ -175,6 +175,31 @@ async function setPrice(r, price) {
   await batch.commit();
 }
 
+// ID record for a customer, saved against their phone number
+async function idForm(phone) {
+  const item = doc(db, "customerids", phone);
+  const old = (await getDoc(item)).data?.();
+  const locked = old && !owner;
+  till.innerHTML = `<form><h3>ID record</h3>
+    ${old ? `<p>On file: ${esc(old.type)} ending ${esc(old.last4)}, checked by ${esc(old.by)}</p>` : "<p>No ID on file.</p>"}
+    ${locked ? "<p>Only an owner can change this.</p>" : `
+    <label>ID type <select name="type">${["Driving licence", "Passport", "Other photo ID"].map(v => `<option ${v === old?.type ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+    <label>LAST 4 characters only <input name="last4" required minlength="4" maxlength="4" autocomplete="off" value="${esc(old?.last4)}"></label>
+    <label><input type="checkbox" name="seen" required style="width:auto;min-height:0"> I have checked the original ID</label>
+    <button class="main">Save ID</button>`} <button type="button">Close</button></form>`;
+  till.querySelector('[type="button"]').onclick = () => till.close();
+  till.querySelector("form").onsubmit = async e => {
+    e.preventDefault();
+    const f = e.target.elements;
+    try {
+      await setDoc(item, { type: f.type.value, last4: f.last4.value, by: auth.currentUser.email, at: serverTimestamp() });
+      till.close();
+      alert("ID saved.");
+    } catch { alert("Not saved. Check the rules are published."); }
+  };
+  till.showModal();
+}
+
 const actions = {
   form: r => agreement({ ...r, ref: ref(r) }),
   receipt: r => receiptForm(r),
@@ -194,6 +219,8 @@ const actions = {
 function decorate() {
   for (const li of $("list").children) {
     const head = li.querySelector("[data-new]");
+    if (head && !li.querySelector("[data-idcheck]"))
+      head.insertAdjacentHTML("beforebegin", `<button data-idcheck="${esc(head.dataset.new)}">ID check</button>`);
     if (head && !li.querySelector(".sum")) {
       const mine = rows.filter(r => !r.manual && digits(r.phone) === head.dataset.new);
       li.append(el("p", `Total borrowed ${money(sum(mine, r => r.loan))}, extended ${mine.flatMap(r => r.payments).filter(p => p.type === "extend").length} time(s), ${mine.filter(r => r.status === "stock" || r.status === "sold").length} not redeemed`, "sum"));
@@ -211,7 +238,8 @@ function decorate() {
 }
 new MutationObserver(decorate).observe($("list"), { childList: true });
 $("list").addEventListener("click", async e => {
-  const { x, t } = e.target.dataset;
+  const { x, t, idcheck } = e.target.dataset;
+  if (idcheck !== undefined) return idForm(idcheck).catch(() => alert("Could not open the ID record."));
   const r = x && rows.find(v => v.id.startsWith(t));
   if (r) try { await actions[x](r); } catch { alert("That did not work."); }
 });
@@ -224,6 +252,31 @@ $("add").item.addEventListener("input", e => {
   const typed = codes(e.target.value);
   const hit = rows.find(r => codes(r.item).some(c => typed.includes(c)));
   warn.textContent = hit ? `Seen before: ${hit.item}, ${hit.name}, ${nice(hit.start)} (${hit.status})` : "";
+});
+
+// ID box on the Add buyback form
+const idBox = el("div", `<p class="ok" hidden></p>
+  <div class="ask"><label><input type="checkbox" name="idok" style="width:auto;min-height:0"> ID checked</label>
+  <div class="more" hidden><label>ID type <select name="idtype"><option>Driving licence</option><option>Passport</option><option>Other photo ID</option></select></label>
+  <label>LAST 4 characters only <input name="idlast4" minlength="4" maxlength="4" autocomplete="off"></label></div></div>`);
+$("add").phone.closest("label").after(idBox);
+let ids = {}, stopIds;
+function showId() {
+  const found = ids[digits($("add").phone.value)], ticked = $("add").idok.checked && !found;
+  const ok = idBox.querySelector(".ok");
+  ok.hidden = !found;
+  ok.innerHTML = found ? `<b style="color:var(--brand)">&#10004; ID verified</b> (${esc(found.type)} ending ${esc(found.last4)})` : "";
+  idBox.querySelector(".ask").hidden = !!found;
+  idBox.querySelector(".more").hidden = !ticked;
+  $("add").idlast4.required = ticked;
+}
+["input", "change", "reset"].forEach(n => $("add").addEventListener(n, () => setTimeout(showId)));
+document.addEventListener("click", () => setTimeout(showId)); // after picking an existing customer
+document.addEventListener("buyback-created", e => {
+  const f = $("add"), phone = digits(e.detail.phone);
+  if (!f.idok.checked || ids[phone] || !phone) return;
+  setDoc(doc(db, "customerids", phone), { type: f.idtype.value, last4: f.idlast4.value, by: auth.currentUser.email, at: serverTimestamp() })
+    .catch(() => alert("Buyback saved, but the ID record was not."));
 });
 
 // Excel export and import
@@ -285,6 +338,8 @@ $("import").onchange = async e => {
 onAuthStateChanged(auth, async user => {
   stop?.();
   stopPapers?.();
+  stopIds?.();
+  ids = {};
   agreements = []; listPapers(); till.close();
   rows = []; owner = false; data.hidden = true; sheet.innerHTML = ""; sheet.classList.remove("show");
   summary();
@@ -293,6 +348,7 @@ onAuthStateChanged(auth, async user => {
   if (auth.currentUser !== user) return;
   owner = me?.data()?.role === "owner";
   data.hidden = !owner;
+  stopIds = onSnapshot(collection(db, "customerids"), s => { ids = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); showId(); });
   stopPapers = onSnapshot(collection(db, "agreements"), s => { agreements = s.docs.map(d => ({ id: d.id, ...d.data() })); listPapers(); });
   stop = onSnapshot(collection(db, "buybacks"), s => { rows = s.docs.map(d => ({ id: d.id, ...d.data() })); summary(); decorate(); });
 });
