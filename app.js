@@ -1,11 +1,22 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, collection, doc, addDoc, onSnapshot, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getFirestore, collection, doc, onSnapshot, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 
 const fb = initializeApp(firebaseConfig), auth = getAuth(fb), db = getFirestore(fb);
 const $ = id => document.getElementById(id);
 const TERM = 30, SOON = 7;
+const ref = r => r.no ? "CB#" + r.no : r.id.slice(0, 6);
+// Save a record with the next ticket number
+const create = data => {
+  const item = doc(collection(db, "buybacks")), counter = doc(db, "counters", "tickets");
+  return runTransaction(db, async t => {
+    const no = ((await t.get(counter)).data()?.last || 0) + 1;
+    t.set(counter, { last: no });
+    t.set(item, { ...data, no });
+    return { ...data, no, id: item.id };
+  });
+};
 const money = p => "£" + (p / 100).toFixed(2);
 const today = () => new Date().toLocaleDateString("en-CA");
 const addDays = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
@@ -49,12 +60,13 @@ add.onsubmit = async e => {
   e.preventDefault();
   const { loan, interest } = pence();
   try {
-    await addDoc(collection(db, "buybacks"), {
+    const made = await create({
       name: add.name.value.trim(), phone: add.phone.value.trim(), item: add.item.value.trim(),
       email: add.email.value.trim(), address: add.address.value.trim(),
       loan, interest, start: add.start.value, due: addDays(add.start.value, TERM),
       status: "open", payments: [], created: serverTimestamp()
     });
+    document.dispatchEvent(new CustomEvent("buyback-created", { detail: made }));
     add.reset(); add.start.value = today(); $("preview").textContent = "";
     add.closest("details").open = false;
   } catch { alert("Could not save. Try again."); }
@@ -106,7 +118,7 @@ function render() {
   $("tabs").innerHTML = [...Object.keys(TABS), "Customers"].map(k =>
     `<button class="${k === tab ? "on" : ""}" data-tab="${k}">${k} (${TABS[k] ? rows.filter(TABS[k]).length : new Set(rows.filter(r => !r.manual).map(key)).size})</button>`).join("");
   const q = $("search").value.toLowerCase();
-  const match = r => `${r.name} ${r.phone} ${r.email || ""} ${r.address || ""} ${r.item} ${r.id.slice(0, 6)}`.toLowerCase().includes(q);
+  const match = r => `${r.name} ${r.phone} ${r.email || ""} ${r.address || ""} ${r.item} ${ref(r)}`.toLowerCase().includes(q);
   const byDue = (a, b) => a.due.localeCompare(b.due);
   let html;
   if (cust !== null) {
@@ -133,8 +145,8 @@ function render() {
 }
 
 function card(r) {
-  if (r.manual) return `<li>
-      <p><b>${esc(r.item)}</b> (ticket ${r.id.slice(0, 6)})</p>
+  if (r.manual) return `<li data-id="${r.id}" data-ref="${ref(r)}">
+      <p><b>${esc(r.item)}</b> (ticket ${ref(r)})</p>
       <p>Shop stock. Cost ${money(r.loan)}, added ${nice(r.start)}. ${r.status === "sold" ? "Sold" : "In stock"}</p>
       ${r.status === "stock" ? `<button data-act="sell" data-id="${r.id}">Mark sold</button>` : ""}
     </li>`;
@@ -143,9 +155,9 @@ function card(r) {
     const status = !isOpen ? r.status : n < 0 ? `${-n} days overdue` : n === 0 ? "Due today" : `${n} days left`;
     const stocked = r.status === "stock";
     const paid = r.payments.filter(p => p.type === "extend");
-    return `<li class="${cls}">
+    return `<li class="${cls}" data-id="${r.id}" data-ref="${ref(r)}">
       <p><button data-cust="${esc(key(r))}">${esc(r.name)}</button>, <a href="tel:${esc(r.phone)}">${esc(r.phone)}</a></p>
-      <p>${esc(r.item)} (ticket ${r.id.slice(0, 6)})</p>
+      <p>${esc(r.item)} (ticket ${ref(r)})</p>
       <p>Loan ${money(r.loan)}, interest ${money(r.interest)}, repayable <b>${money(r.loan + r.interest)}</b></p>
       <p>Taken ${nice(r.start)}, due ${nice(r.due)}. <span class="status">${status}</span></p>
       ${paid.length ? `<p>Extended ${paid.length} time(s), ${money(paid.reduce((s, p) => s + p.amount, 0))} interest paid</p>` : ""}
@@ -192,7 +204,7 @@ $("addStock").onsubmit = async e => {
   const f = e.target, button = f.querySelector("button");
   button.disabled = true;
   try {
-    for (let i = 0; i < Number(f.qty.value); i++) await addDoc(collection(db, "buybacks"), {
+    for (let i = 0; i < Number(f.qty.value); i++) await create({
       manual: true, name: "Shop stock", phone: "-", email: "", address: "", item: f.item.value.trim(),
       loan: Math.round(f.cost.value * 100), interest: 0, start: today(), due: today(),
       status: "stock", payments: [], created: serverTimestamp()
