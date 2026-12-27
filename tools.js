@@ -1,9 +1,9 @@
 import { getApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, collection, doc, getDoc, onSnapshot, updateDoc, setDoc, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getFirestore, collection, doc, getDoc, onSnapshot, setDoc, writeBatch, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 // Shop details. Add the returns policy between the quotes when agreed
-const SHOP = { name: "Cash Buys", address: "36 King St, Bridlington YO15 2DQ", phone: "07380 721938", returns: "" };
+const SHOP = { name: "Cash Buys", address: "36 King St, Bridlington YO15 2DQ", phone: "07380 721938", returns: "", vatNumber: "" };
 const ref = r => r.no ? "CB#" + r.no : r.id.slice(0, 6);
 
 const auth = getAuth(getApp()), db = getFirestore(getApp());
@@ -54,7 +54,6 @@ const print = (html, bare) => {
   sheet.innerHTML = `<nav><button data-print>Print</button><button data-shut>Close</button></nav>` + (bare ? "" : `<h2>${esc(SHOP.name)}</h2><p>${esc(SHOP.address)}, ${esc(SHOP.phone)}</p>`) + html;
   sheet.classList.add("show");
   sheet.scrollTop = 0;
-  window.print(); // opens the printer screen
 };
 sheet.onclick = e => {
   if (e.target.dataset.print !== undefined) window.print();
@@ -100,20 +99,29 @@ document.addEventListener("buyback-created", async e => {
 const till = el("dialog", "");
 till.style.cssText = "width:94%;max-width:28rem;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px";
 document.body.append(till);
-function stockReceipt(r) {
-  const sold = r.payments.findLast(p => p.type === "sell");
-  const amount = sold?.amount ?? r.price;
+function receiptForm(r) {
+  const sale = r.status === "stock" || r.status === "sold";
+  const pay = sale ? r.payments.findLast(p => p.type === "sell") : r.payments.at(-1);
+  if (!sale && !pay) return alert("No payments on this ticket yet.");
+  const amount = pay?.amount ?? r.price;
   till.innerHTML = `<form><h3>Receipt ${esc(ref(r))}</h3>
     <label>Amount £ <input name="amount" type="number" min="0" step="0.01" required value="${amount ? amount / 100 : ""}"></label>
-    <label>Date <input name="date" type="date" required value="${sold?.date || today()}"></label>
+    <label>Date <input name="date" type="date" required value="${pay?.date || today()}"></label>
     <label>Details <input name="details" required value="${esc(r.item)}"></label>
+    <label><input type="radio" name="method" value="Cash" required style="width:auto;min-height:0"> Paid by cash</label>
+    <label><input type="radio" name="method" value="Card" style="width:auto;min-height:0"> Paid by card</label>
+    ${sale ? `<label><input type="checkbox" name="vat"> Add 20% VAT on top</label>` : ""}
     <button class="main">Show receipt</button> <button type="button">Cancel</button></form>`;
   till.querySelector('[type="button"]').onclick = () => till.close();
   till.querySelector("form").onsubmit = e => {
     e.preventDefault();
     const f = e.target.elements;
+    const net = Math.round(f.amount.value * 100), vat = f.vat?.checked ? Math.round(net * 0.2) : 0;
+    const box = m => (f.method.value === m ? "&#9746; " : "&#9744; ") + m;
     till.close();
-    print(`<h3>Receipt ${esc(ref(r))}</h3><p>${esc(f.details.value)}</p><p>Amount: <b>${money(Math.round(f.amount.value * 100))}</b><br>Date: ${nice(f.date.value)}</p>` +
+    print(`<h3>Receipt ${esc(ref(r))}</h3><p>${esc(f.details.value)}</p><p>Date: ${nice(f.date.value)}</p>` +
+      (vat ? `<p>Net: ${money(net)}<br>VAT (20%): ${money(vat)}${SHOP.vatNumber ? "<br>VAT number: " + esc(SHOP.vatNumber) : ""}</p>` : "") +
+      `<p>Total paid: <b>${money(net + vat)}</b></p><p>${box("Cash")} &nbsp; ${box("Card")}</p>` +
       (SHOP.returns ? `<p>Returns: ${esc(SHOP.returns)}</p>` : ""));
   };
   till.showModal();
@@ -150,24 +158,30 @@ function labelForm(r) {
     till.close();
     print(labelHtml(r, title, price), true);
     // Only owners may save the price to the record
-    if (owner) updateDoc(doc(db, "buybacks", r.id), { price }).catch(() => alert("Label shown, but the price was not saved."));
+    if (owner && price !== r.price) setPrice(r, price).catch(() => alert("Label shown, but the price was not saved."));
   };
   till.showModal();
 }
 
+// Save an asking price and record who changed it
+async function setPrice(r, price) {
+  const item = doc(db, "buybacks", r.id), log = doc(collection(item, "history"));
+  const me = await getDoc(doc(db, "staff", auth.currentUser.uid));
+  const { id, ...before } = r;
+  const batch = writeBatch(db);
+  batch.update(item, { price, lastEdit: log.id });
+  batch.set(log, { before, after: { ...before, price, lastEdit: log.id }, by: auth.currentUser.uid,
+    byName: me.data()?.name || auth.currentUser.email, reason: "Asking price set", at: serverTimestamp() });
+  await batch.commit();
+}
+
 const actions = {
   form: r => agreement({ ...r, ref: ref(r) }),
-  receipt: r => {
-    if (r.status === "stock" || r.status === "sold") return stockReceipt(r);
-    const p = r.payments.at(-1);
-    if (!p) return alert("No payments on this ticket yet.");
-    const what = { extend: "Extension fee", redeem: "Item bought back", sell: "Item sold", stock: "Moved to stock" }[p.type];
-    print(`<h3>Receipt ${esc(ref(r))}</h3><p>${esc(r.item)}</p><p>${what}: <b>${money(p.amount)}</b> on ${nice(p.date)}</p>`);
-  },
+  receipt: r => receiptForm(r),
   label: r => labelForm(r),
   price: async r => {
     const v = Math.round(Number(prompt("Asking price £", r.price ? r.price / 100 : "")) * 100);
-    if (v > 0) await updateDoc(doc(db, "buybacks", r.id), { price: v });
+    if (v > 0 && v !== r.price) await setPrice(r, v);
   },
   whatsapp: r => {
     const n = digits(r.phone).replace(/^0/, "").replace(/^(?=7\d{9}$)/, "44");
@@ -185,12 +199,14 @@ function decorate() {
       li.append(el("p", `Total borrowed ${money(sum(mine, r => r.loan))}, extended ${mine.flatMap(r => r.payments).filter(p => p.type === "extend").length} time(s), ${mine.filter(r => r.status === "stock" || r.status === "sold").length} not redeemed`, "sum"));
     }
     const r = rows.find(v => v.id === li.dataset.id);
-    if (!r || li.querySelector("[data-x]")) continue;
+    if (!r) continue;
+    li.querySelector(".extra")?.remove(); // redraw so a new price shows straight away
     const b = (x, label) => `<button data-x="${x}" data-t="${r.id}">${label}</button>`;
-    li.insertAdjacentHTML("beforeend", "<div>" +
+    li.insertAdjacentHTML("beforeend", `<div class="extra">` +
+      (r.price && (r.status === "stock" || r.status === "sold") ? `<p>Asking price <b>${money(r.price)}</b></p>` : "") +
       (r.manual ? "" : b("form", "Print form")) + (!r.manual || r.status !== "open" ? b("receipt", "Receipt") : "") +
       (r.status === "open" ? b("whatsapp", "WhatsApp") : "") +
-      (r.status === "stock" ? b("label", "Label") + (owner ? b("price", r.price ? "Price " + money(r.price) : "Set price") : "") : "") + "</div>");
+      (r.status === "stock" ? b("label", "Label") + (owner ? b("price", r.price ? "Change price" : "Set price") : "") : "") + "</div>");
   }
 }
 new MutationObserver(decorate).observe($("list"), { childList: true });
