@@ -1,9 +1,10 @@
 import { getApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, collection, doc, getDoc, onSnapshot, updateDoc, writeBatch, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getFirestore, collection, doc, getDoc, onSnapshot, updateDoc, setDoc, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-// Change these to the shop's real details
-const SHOP = { name: "Cash Buys", address: "SHOP ADDRESS", phone: "SHOP PHONE" };
+// Shop details. Add the returns policy between the quotes when agreed
+const SHOP = { name: "Cash Buys", address: "36 King St, Bridlington YO15 2DQ", phone: "07380 721938", returns: "" };
+const ref = r => r.no ? "CB#" + r.no : r.id.slice(0, 6);
 
 const auth = getAuth(getApp()), db = getFirestore(getApp());
 const $ = id => document.getElementById(id);
@@ -25,8 +26,8 @@ data.hidden = true;
 $("totals").after(banner, day);
 $("app").append(data);
 const sheet = el("div", ""); sheet.id = "print"; document.body.append(sheet);
-document.head.insertAdjacentHTML("beforeend", `<style>#print{display:none}@page{size:A4;margin:15mm}
-@media print{body>*{display:none!important}body{background:#fff;color:#000}#print{display:block!important;font-size:13px}}</style>`);
+document.head.insertAdjacentHTML("beforeend", `<style>#print{display:none}#print.show{display:block;position:fixed;inset:0;overflow:auto;background:#fff;color:#000;padding:16px;z-index:99}@page{size:A4;margin:15mm}
+@media print{body>*{display:none!important}body{background:#fff;color:#000}#print{display:block!important;position:static!important;font-size:13px}#print nav{display:none}}</style>`);
 
 // Alerts and end of day
 function summary() {
@@ -49,23 +50,84 @@ banner.onclick = e => {
 };
 
 // Printing
-const print = html => { sheet.innerHTML = `<h2>${esc(SHOP.name)}</h2><p>${esc(SHOP.address)}, ${esc(SHOP.phone)}</p>` + html; window.print(); };
+const print = html => {
+  sheet.innerHTML = `<nav><button data-print>Print</button><button data-shut>Close</button></nav><h2>${esc(SHOP.name)}</h2><p>${esc(SHOP.address)}, ${esc(SHOP.phone)}</p>` + html;
+  sheet.classList.add("show");
+  sheet.scrollTop = 0;
+};
+sheet.onclick = e => {
+  if (e.target.dataset.print !== undefined) window.print();
+  if (e.target.dataset.shut !== undefined) sheet.classList.remove("show");
+};
 const sign = t => `<p style="margin-top:28px">${t}: ______________________________</p>`;
+const terms = (r, copy) => `<h3>${copy}: sale and buy-back agreement ${esc(r.ref)}</h3>
+  <p>Seller: ${esc(r.name)}<br>Address: ${esc(r.address)}<br>Phone: ${esc(r.phone)}</p>
+  <p>Item: ${esc(r.item)}</p>
+  <p>Price paid to seller: <b>${money(r.loan)}</b> on ${nice(r.start)}<br>Buy-back price: <b>${money(r.loan + r.interest)}</b> by <b>${nice(r.due)}</b></p>
+  <p><b>Terms and conditions</b><br>1. The seller sells the item to ${esc(SHOP.name)} for the price paid and may buy it back at the buy-back price by the date shown.<br>
+  2. The date can be moved by 30 days by paying ${money(r.interest)} on or before it. This fee does not reduce the buy-back price.<br>
+  3. If the item is not bought back or extended in time, ${esc(SHOP.name)} may sell it.<br>
+  4. The seller confirms they are 18 or over, own the item, it is not stolen and no finance is owed on it.</p>
+  ${sign("Seller signature")}${sign("Date")}${sign("Staff signature")}${sign("ID seen")}`;
+const agreement = r => print(terms(r, "Shop copy") + `<div style="break-before:page"><h2>${esc(SHOP.name)}</h2><p>${esc(SHOP.address)}, ${esc(SHOP.phone)}</p>${terms(r, "Customer copy")}</div>`);
+
+// Loan agreements list
+const papers = el("details", `<summary>Loan agreements</summary><input type="search" placeholder="Search name, ticket, item or phone"><div></div>`, "panel");
+$("app").append(papers);
+let agreements = [], stopPapers;
+function listPapers() {
+  const q = papers.querySelector("input").value.toLowerCase();
+  papers.querySelector("div").innerHTML = agreements
+    .filter(a => `${a.name} ${a.ref} ${a.item} ${a.phone}`.toLowerCase().includes(q))
+    .sort((a, b) => b.no - a.no)
+    .map(a => `<p><b>${esc(a.ref)}</b> ${esc(a.name)}, ${esc(a.item)}, ${nice(a.start)} <button data-paper="${a.id}">View / print</button></p>`).join("") || "<p>None found.</p>";
+}
+papers.addEventListener("input", listPapers);
+papers.addEventListener("click", e => {
+  const a = agreements.find(x => x.id === e.target.dataset.paper);
+  if (a) agreement(a);
+});
+document.addEventListener("buyback-created", async e => {
+  const r = e.detail;
+  const copy = { no: r.no, ref: ref(r), name: r.name, address: r.address, phone: r.phone, item: r.item, loan: r.loan, interest: r.interest, start: r.start, due: r.due };
+  agreement(copy);
+  try { await setDoc(doc(db, "agreements", r.id), { ...copy, by: auth.currentUser.email, at: serverTimestamp() }); }
+  catch { alert("Buyback saved, but the digital agreement was not. Check the rules."); }
+});
+
+// Receipt for a stock item
+const till = el("dialog", "");
+till.style.cssText = "width:94%;max-width:28rem;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px";
+document.body.append(till);
+function stockReceipt(r) {
+  const sold = r.payments.findLast(p => p.type === "sell");
+  const amount = sold?.amount ?? r.price;
+  till.innerHTML = `<form><h3>Receipt ${esc(ref(r))}</h3>
+    <label>Amount £ <input name="amount" type="number" min="0" step="0.01" required value="${amount ? amount / 100 : ""}"></label>
+    <label>Date <input name="date" type="date" required value="${sold?.date || today()}"></label>
+    <label>Details <input name="details" required value="${esc(r.item)}"></label>
+    <button class="main">Show receipt</button> <button type="button">Cancel</button></form>`;
+  till.querySelector('[type="button"]').onclick = () => till.close();
+  till.querySelector("form").onsubmit = e => {
+    e.preventDefault();
+    const f = e.target.elements;
+    till.close();
+    print(`<h3>Receipt ${esc(ref(r))}</h3><p>${esc(f.details.value)}</p><p>Amount: <b>${money(Math.round(f.amount.value * 100))}</b><br>Date: ${nice(f.date.value)}</p>` +
+      (SHOP.returns ? `<p>Returns: ${esc(SHOP.returns)}</p>` : ""));
+  };
+  till.showModal();
+}
+
 const actions = {
-  form: r => print(`<h3>Sale and buy-back agreement, ticket ${r.id.slice(0, 6)}</h3>
-    <p>Seller: ${esc(r.name)}<br>Address: ${esc(r.address)}<br>Phone: ${esc(r.phone)}</p>
-    <p>Item: ${esc(r.item)}</p>
-    <p>Price paid to seller: <b>${money(r.loan)}</b> on ${nice(r.start)}<br>Buy-back price: <b>${money(r.loan + r.interest)}</b> by <b>${nice(r.due)}</b></p>
-    <p>The date can be moved by 30 days by paying ${money(r.interest)} on or before it. This fee does not reduce the buy-back price. If the item is not bought back or extended in time, ${esc(SHOP.name)} may sell it.</p>
-    <p>I confirm I am 18 or over, I own this item, it is not stolen and no finance is owed on it.</p>
-    ${sign("Seller signature")}${sign("Date")}${sign("Staff signature")}${sign("ID seen")}`),
+  form: r => agreement({ ...r, ref: ref(r) }),
   receipt: r => {
+    if (r.status === "stock" || r.status === "sold") return stockReceipt(r);
     const p = r.payments.at(-1);
     if (!p) return alert("No payments on this ticket yet.");
     const what = { extend: "Extension fee", redeem: "Item bought back", sell: "Item sold", stock: "Moved to stock" }[p.type];
-    print(`<h3>Receipt, ticket ${r.id.slice(0, 6)}</h3><p>${esc(r.item)}</p><p>${what}: <b>${money(p.amount)}</b> on ${nice(p.date)}</p>`);
+    print(`<h3>Receipt ${esc(ref(r))}</h3><p>${esc(r.item)}</p><p>${what}: <b>${money(p.amount)}</b> on ${nice(p.date)}</p>`);
   },
-  label: r => print(`<h1>${esc(r.item)}</h1><h1>${r.price ? money(r.price) : "£______"}</h1><p>Ref ${r.id.slice(0, 6)}</p>`),
+  label: r => print(`<h1>${esc(r.item)}</h1><h1>${r.price ? money(r.price) : "£______"}</h1><p>Ref ${esc(ref(r))}</p>`),
   price: async r => {
     const v = Math.round(Number(prompt("Asking price £", r.price ? r.price / 100 : "")) * 100);
     if (v > 0) await updateDoc(doc(db, "buybacks", r.id), { price: v });
@@ -85,12 +147,11 @@ function decorate() {
       const mine = rows.filter(r => !r.manual && digits(r.phone) === head.dataset.new);
       li.append(el("p", `Total borrowed ${money(sum(mine, r => r.loan))}, extended ${mine.flatMap(r => r.payments).filter(p => p.type === "extend").length} time(s), ${mine.filter(r => r.status === "stock" || r.status === "sold").length} not redeemed`, "sum"));
     }
-    const t = [...li.textContent.matchAll(/\(ticket (\w{6})\)/g)].pop();
-    const r = t && rows.find(v => v.id.startsWith(t[1]));
+    const r = rows.find(v => v.id === li.dataset.id);
     if (!r || li.querySelector("[data-x]")) continue;
-    const b = (x, label) => `<button data-x="${x}" data-t="${t[1]}">${label}</button>`;
+    const b = (x, label) => `<button data-x="${x}" data-t="${r.id}">${label}</button>`;
     li.insertAdjacentHTML("beforeend", "<div>" +
-      (r.manual ? "" : b("form", "Print form") + b("receipt", "Receipt")) +
+      (r.manual ? "" : b("form", "Print form")) + (!r.manual || r.status !== "open" ? b("receipt", "Receipt") : "") +
       (r.status === "open" ? b("whatsapp", "WhatsApp") : "") +
       (r.status === "stock" ? b("label", "Label") + (owner ? b("price", r.price ? "Price " + money(r.price) : "Set price") : "") : "") + "</div>");
   }
@@ -155,21 +216,30 @@ $("import").onchange = async e => {
     else if (!rows.some(r => digits(r.phone) === digits(phone) && r.item === item && r.start === x.start)) add.push(x);
   });
   if (bad.length) return alert(`Nothing imported. Fix row(s): ${bad.slice(0, 10).join(", ")}`);
-  if (add.length > 500) return alert("Import 500 rows or fewer at a time.");
+  if (add.length > 400) return alert("Import 400 rows or fewer at a time.");
   if (!add.length || !confirm(`Import ${add.length} open buybacks?`)) return;
-  const batch = writeBatch(db);
-  add.forEach(x => batch.set(doc(collection(db, "buybacks")), { ...x, status: "open", payments: [], created: serverTimestamp() }));
-  try { await batch.commit(); alert("Imported."); } catch { alert("Import failed. Nothing was saved."); }
+  try {
+    await runTransaction(db, async tx => {
+      const counter = doc(db, "counters", "tickets");
+      let no = (await tx.get(counter)).data()?.last || 0;
+      add.forEach(x => tx.set(doc(collection(db, "buybacks")), { ...x, no: ++no, status: "open", payments: [], created: serverTimestamp() }));
+      tx.set(counter, { last: no });
+    });
+    alert("Imported.");
+  } catch { alert("Import failed. Nothing was saved."); }
 };
 
 onAuthStateChanged(auth, async user => {
   stop?.();
-  rows = []; owner = false; data.hidden = true; sheet.innerHTML = "";
+  stopPapers?.();
+  agreements = []; listPapers(); till.close();
+  rows = []; owner = false; data.hidden = true; sheet.innerHTML = ""; sheet.classList.remove("show");
   summary();
   if (!user) return;
   const me = await getDoc(doc(db, "staff", user.uid)).catch(() => null);
   if (auth.currentUser !== user) return;
   owner = me?.data()?.role === "owner";
   data.hidden = !owner;
+  stopPapers = onSnapshot(collection(db, "agreements"), s => { agreements = s.docs.map(d => ({ id: d.id, ...d.data() })); listPapers(); });
   stop = onSnapshot(collection(db, "buybacks"), s => { rows = s.docs.map(d => ({ id: d.id, ...d.data() })); summary(); decorate(); });
 });
