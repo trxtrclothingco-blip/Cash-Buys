@@ -25,11 +25,11 @@ function decorate() {
     const add = li.querySelector("[data-new]");
     if (add && me.role === "owner" && !li.querySelector("[data-editcust]"))
       add.insertAdjacentHTML("afterend", `<button data-editcust="${esc(add.dataset.new)}">Edit details</button>`);
-    const t = [...li.textContent.matchAll(/\(ticket (\w{6})\)/g)].pop();
-    if (!t || li.querySelector("[data-history]")) continue;
+    const id = li.dataset.id;
+    if (!id || li.querySelector("[data-history]")) continue;
     li.insertAdjacentHTML("beforeend",
-      (me.role === "owner" ? `<button data-edit="${t[1]}">Edit</button>` : "") +
-      `<button data-history="${t[1]}">History</button>`);
+      (me.role === "owner" ? `<button data-edit="${id}">Edit</button>` : "") +
+      `<button data-history="${id}">History</button>`);
   }
 }
 new MutationObserver(decorate).observe(list, { childList: true });
@@ -53,7 +53,7 @@ async function edit(ticket) {
     : `<input name="${k}" type="${MONEY.includes(k) ? "number" : k === "start" || k === "due" ? "date" : "text"}" step="0.01" min="0"
         value="${esc(MONEY.includes(k) ? (old[k] / 100).toFixed(2) : old[k])}" ${k === "email" || k === "address" ? "" : "required"}>`;
   const last = old.payments.at(-1);
-  open(`<form><h3>Edit buyback ${ticket}</h3>
+  open(`<form><h3>Edit buyback ${old.no ? "CB#" + old.no : ticket.slice(0, 6)}</h3>
     ${Object.keys(FIELDS).map(k => `<label>${FIELDS[k]} ${input(k)}</label>`).join("")}
     ${last ? `<label><input type="checkbox" name="undo" style="width:auto"> Remove last payment (${esc(last.type)}, ${show("loan", last.amount)}, ${esc(last.date)})</label>` : ""}
     <label>Reason for change <input name="reason" required></label>
@@ -88,7 +88,7 @@ async function edit(ticket) {
 async function history(ticket) {
   const found = await find(ticket);
   const logs = await getDocs(query(collection(found.ref, "history"), orderBy("at", "desc")));
-  open(`<h3>History for ${ticket}</h3>` + (logs.docs.map(d => {
+  open(`<h3>History for ${found.data().no ? "CB#" + found.data().no : ticket.slice(0, 6)}</h3>` + (logs.docs.map(d => {
     const h = d.data();
     const lines = Object.keys(FIELDS)
       .filter(k => (h.before[k] ?? "") !== (h.after[k] ?? ""))
