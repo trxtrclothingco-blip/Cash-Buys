@@ -33,7 +33,7 @@
     </form>
   </details>
   <input id="search" type="search" placeholder="Search name, phone, email, address or item">
-  <details id="buybacks" class="panel" style="margin-top:1rem"><summary>Buybacks</summary>
+  <details id="buybacks" class="panel"><summary>Buybacks</summary>
     <nav id="tabs"></nav>
     <ul id="list"></ul>
   </details>
@@ -43,6 +43,7 @@
 <script type="module" src="edit.js"></script>
 <script type="module" src="analytics.js"></script>
 <script type="module" src="tools.js"></script>
+<script type="module" src="backups.js"></script>
 <script>document.getElementById("search").addEventListener("input", () => document.getElementById("buybacks").open = true);</script>
 </body>
 </html>
