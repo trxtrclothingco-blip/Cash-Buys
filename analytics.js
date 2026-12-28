@@ -49,7 +49,7 @@ function draw() {
   const byMonth = [...new Set(open.map(r => r.due.slice(0, 7)))].sort()
     .map(k => `${name(k)}: <b>${repay(open.filter(r => r.due.startsWith(k)))}</b>`).join("<br>");
 
-  const what = { extend: "Extended", redeem: "Redeemed", sell: "Sold", stock: "Sent to stock" };
+  const what = { extend: "Extended", redeem: "Redeemed", sell: "Sold", stock: "Sent to stock", removed: "Removed from stock list" };
   const activity = rows.flatMap(r => r.payments.map(p => ({ ...p, r })))
     .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 100)
     .map(a => `<p><b>${what[a.type]}</b> by ${esc(a.by || "not recorded")}, ${uk(a.date)}<br>
