@@ -6,6 +6,7 @@ import { firebaseConfig } from "./firebase-config.js";
 const fb = initializeApp(firebaseConfig), auth = getAuth(fb), db = getFirestore(fb);
 const $ = id => document.getElementById(id);
 const TERM = 30, SOON = 7;
+const stamp = r => r.created?.toDate ? `<p><small>Added ${r.created.toDate().toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" })}</small></p>` : "";
 const ref = r => r.no ? "CB#" + r.no : r.id.slice(0, 6);
 // Save a record with the next ticket number
 const create = data => {
@@ -23,7 +24,7 @@ const addDays = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slic
 const daysLeft = d => Math.round((Date.parse(d) - Date.parse(today())) / 864e5);
 const nice = d => d.split("-").reverse().join("/");
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-let rows = [], tab = "Open", cust = null, stop;
+let rows = [], tab = sessionStorage.getItem("tab") || "Open", cust = null, stop;
 const key = r => r.phone.replace(/\D/g, "");
 
 $("login").onsubmit = e => {
@@ -39,7 +40,8 @@ onAuthStateChanged(auth, user => {
   $("app").hidden = $("out").hidden = !user;
   stop?.();
   rows = [];
-  cust = null;
+  cust = user ? sessionStorage.getItem("cust") : null; // stay where you were after a refresh
+  if (!user && !$("login").hidden) sessionStorage.removeItem("cust");
   render();
   if (user) stop = onSnapshot(collection(db, "buybacks"),
     s => { rows = s.docs.map(d => ({ id: d.id, ...d.data() })); render(); },
@@ -119,10 +121,15 @@ function render() {
     `<button class="${k === tab ? "on" : ""}" data-tab="${k}">${k} (${TABS[k] ? rows.filter(TABS[k]).length : new Set(rows.filter(r => !r.manual).map(key)).size})</button>`).join("");
   const q = $("search").value.toLowerCase();
   const match = r => `${r.name} ${r.phone} ${r.email || ""} ${r.address || ""} ${r.item} ${ref(r)}`.toLowerCase().includes(q);
-  const byDue = (a, b) => a.due.localeCompare(b.due);
+  if (auth.currentUser) {
+    sessionStorage.setItem("tab", tab);
+    cust === null ? sessionStorage.removeItem("cust") : sessionStorage.setItem("cust", cust);
+  }
+  const time = r => r.created?.toMillis?.() ?? Date.now();
+  const newest = (a, b) => time(b) - time(a) || (b.no || 0) - (a.no || 0);
   let html;
   if (cust !== null) {
-    const all = rows.filter(r => key(r) === cust).sort(byDue);
+    const all = rows.filter(r => key(r) === cust).sort(newest);
     const live = all.filter(TABS.Open), c = all[0] || {};
     html = `<li><p><b>${esc(c.name || "")}</b>, ${esc(c.phone || "")}</p>
       <p>${esc(c.email || "No email")}</p><p>${esc(c.address || "No address")}</p>
@@ -137,7 +144,7 @@ function render() {
         <p>${esc(r.phone)}. ${live.length} open, <span class="status">${late} overdue</span></p></li>`;
     }).join("");
   } else {
-    const shown = rows.filter(TABS[tab]).filter(match).sort(byDue);
+    const shown = rows.filter(TABS[tab]).filter(match).sort(newest);
     html = shown.map(card).join("");
     if (tab === "Stock") html = `<li><b>${shown.length} items in stock, cost ${money(shown.reduce((s, r) => s + r.loan, 0))}</b></li>` + html;
   }
@@ -147,6 +154,7 @@ function render() {
 function card(r) {
   if (r.manual) return `<li data-id="${r.id}" data-ref="${ref(r)}">
       <p><b>${esc(r.item)}</b> (ticket ${ref(r)})</p>
+      ${stamp(r)}
       <p>Shop stock. Cost ${money(r.loan)}, added ${nice(r.start)}. ${r.status === "sold" ? "Sold" : "In stock"}</p>
       ${r.status === "stock" ? `<button data-act="sell" data-id="${r.id}">Mark sold</button>` : ""}
     </li>`;
@@ -158,6 +166,7 @@ function card(r) {
     return `<li class="${cls}" data-id="${r.id}" data-ref="${ref(r)}">
       <p><button data-cust="${esc(key(r))}">${esc(r.name)}</button>, <a href="tel:${esc(r.phone)}">${esc(r.phone)}</a></p>
       <p>${esc(r.item)} (ticket ${ref(r)})</p>
+      ${stamp(r)}
       <p>Loan ${money(r.loan)}, interest ${money(r.interest)}, repayable <b>${money(r.loan + r.interest)}</b></p>
       <p>Taken ${nice(r.start)}, due ${nice(r.due)}. <span class="status">${status}</span></p>
       ${paid.length ? `<p>Extended ${paid.length} time(s), ${money(paid.reduce((s, p) => s + p.amount, 0))} interest paid</p>` : ""}
