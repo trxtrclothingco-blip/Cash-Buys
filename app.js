@@ -5,7 +5,7 @@ import { firebaseConfig } from "./firebase-config.js";
 
 const fb = initializeApp(firebaseConfig), auth = getAuth(fb), db = getFirestore(fb);
 const $ = id => document.getElementById(id);
-const TERM = 30, SOON = 7;
+const TERM = 28, SOON = 7;
 document.head.insertAdjacentHTML("beforeend", `<style>li.redeemed{border-left-color:#6ea8fe!important;background:#13233b!important}.redeemed .status{color:#6ea8fe;font-weight:700;text-transform:uppercase}</style>`);
 // Tabs on a customer's profile
 const CUST_TABS = {
@@ -89,25 +89,21 @@ add.phone.onchange = () => {
 };
 
 async function act(id, type) {
+  if (type === "sell") return sell(id);
   const r = rows.find(x => x.id === id);
   const amount = type === "extend" ? r.interest : type === "redeem" ? r.loan + r.interest : 0;
   let msg = type === "extend" ? `Take ${money(amount)} interest and extend ${TERM} days?`
     : type === "redeem" ? `Take ${money(amount)} and return the item?`
-    : type === "stock" ? "Move this unredeemed item into stock?" : "Mark this item as sold?";
+    : "Move this unredeemed item into stock?";
   if (!confirm(msg)) return;
-  let sale = 0;
-  if (type === "sell") {
-    sale = Math.round(Number(prompt("Sale price £")) * 100);
-    if (!(sale > 0)) return;
-  }
   const ref = doc(db, "buybacks", id);
   try {
     await runTransaction(db, async t => {
       const d = (await t.get(ref)).data();
-      if (d.status !== (type === "sell" ? "stock" : "open") || d.due !== r.due) throw new Error("changed");
-      const change = { payments: [...d.payments, { type, amount: type === "sell" ? sale : amount, date: today(), by: auth.currentUser.email }] };
+      if (d.status !== "open" || d.due !== r.due) throw new Error("changed");
+      const change = { payments: [...d.payments, { type, amount, date: today(), by: auth.currentUser.email }] };
       if (type === "extend") change.due = addDays(d.due, TERM);
-      else change.status = { redeem: "redeemed", stock: "stock", sell: "sold" }[type];
+      else change.status = { redeem: "redeemed", stock: "stock" }[type];
       t.update(ref, change);
     });
   } catch { alert("Not saved. Check the record and your connection."); }
@@ -155,10 +151,84 @@ function render() {
     }).join("");
   } else {
     const shown = rows.filter(TABS[tab]).filter(match).sort(newest);
-    html = shown.map(card).join("");
+    html = tab === "Stock" ? stockCards(match) : shown.map(card).join("");
     if (tab === "Stock") html = `<li><b>${shown.length} items in stock, cost ${money(shown.reduce((s, r) => s + r.loan, 0))}</b></li>` + html;
   }
   $("list").innerHTML = html || "<li>Nothing here.</li>";
+}
+
+const group = r => r.item.trim().toLowerCase();
+const inStock = k => rows.filter(r => r.status === "stock" && group(r) === k).sort((a, b) => (a.no || 0) - (b.no || 0));
+const gone = r => r.payments.some(p => p.type === "removed");
+function stockCards(match) {
+  const all = rows.filter(r => r.status === "stock" || r.status === "sold");
+  return [...new Set(all.filter(match).map(group))].map(k => {
+    const have = inStock(k), sold = all.filter(r => r.status === "sold" && group(r) === k);
+    if (!have.length && sold.every(gone)) return "";
+    if (have.length === 1 && !have[0].manual) return card(have[0]);
+    const r = have[0] || sold[0];
+    return `<li${have.length ? ` data-id="${r.id}"` : ""}><p><b>${esc(r.item)}</b></p>
+      <p>Quantity in stock: <b>${have.length}</b></p>
+      ${have.length ? `<p>Tickets: ${have.map(ref).join(", ")}<br>Total cost ${money(have.reduce((s, x) => s + x.loan, 0))}</p>
+      <button data-act="sell" data-id="${r.id}">Mark sold</button>` : "<p>Sold out</p>"}
+      <button data-more="${r.id}">Add more</button>
+      ${have.length ? "" : `<button data-gone="${r.id}">Remove item</button>`}</li>`;
+  }).join("");
+}
+
+const sellBox = document.createElement("dialog");
+sellBox.style.cssText = "width:94%;max-width:28rem;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px";
+document.body.append(sellBox);
+function sell(id) {
+  const first = rows.find(x => x.id === id), have = inStock(group(first));
+  sellBox.innerHTML = `<form><h3>${esc(first.item)}</h3>
+    <label>Price sold £ (each) <input name="price" type="number" min="0.01" step="0.01" required value="${first.price ? first.price / 100 : ""}"></label>
+    <label>Quantity sold <input name="qty" type="number" min="1" max="${have.length}" step="1" value="1" required></label>
+    <button class="main">Mark sold</button> <button type="button">Cancel</button></form>`;
+  const form = sellBox.querySelector("form");
+  form.querySelector('[type="button"]').onclick = () => sellBox.close();
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const button = form.querySelector(".main"), amount = Math.round(form.elements.price.value * 100);
+    button.disabled = true;
+    try {
+      await runTransaction(db, async t => {
+        const refs = have.slice(0, Number(form.elements.qty.value)).map(x => doc(db, "buybacks", x.id));
+        const docs = [];
+        for (const x of refs) docs.push((await t.get(x)).data());
+        if (docs.some(d => d.status !== "stock")) throw new Error("changed");
+        docs.forEach((d, i) => t.update(refs[i], { status: "sold", payments: [...d.payments, { type: "sell", amount, date: today(), by: auth.currentUser.email }] }));
+      });
+      sellBox.close();
+    } catch { alert("Not saved. Check the record and your connection."); button.disabled = false; }
+  };
+  sellBox.showModal();
+}
+
+async function addMore(id) {
+  const r = rows.find(x => x.id === id);
+  const qty = Math.floor(Number(prompt("How many to add? (1 to 50)", "1")));
+  if (!(qty >= 1 && qty <= 50)) return;
+  try {
+    for (let i = 0; i < qty; i++) await create({
+      manual: true, name: "Shop stock", phone: "-", email: "", address: "", item: r.item,
+      loan: r.loan, interest: 0, start: today(), due: today(), status: "stock", payments: [],
+      created: serverTimestamp(), ...(r.price && { price: r.price })
+    });
+  } catch { alert("Could not add them all. Check the quantity."); }
+}
+
+async function removeItem(id) {
+  const k = group(rows.find(x => x.id === id));
+  if (!confirm("Remove this item from the Stock tab? Sales records are kept.")) return;
+  const refs = rows.filter(r => r.status === "sold" && group(r) === k && !gone(r)).map(r => doc(db, "buybacks", r.id));
+  try {
+    await runTransaction(db, async t => {
+      const docs = [];
+      for (const x of refs) docs.push((await t.get(x)).data());
+      docs.forEach((d, i) => t.update(refs[i], { payments: [...d.payments, { type: "removed", amount: 0, date: today(), by: auth.currentUser.email }] }));
+    });
+  } catch { alert("Not removed. Check your connection."); }
 }
 
 function card(r) {
@@ -243,3 +313,8 @@ $("list").onclick = e => { const { act: a, id, cust: c, ctab: t } = e.target.dat
   if (a) act(id, a);
   else if (t) { ctab = t; sessionStorage.setItem("ctab", t); render(); }
   else if (c !== undefined) { cust = c || null; ctab = "Open"; sessionStorage.setItem("ctab", ctab); render(); } };
+$("list").addEventListener("click", e => {
+  const { more, gone: remove } = e.target.dataset;
+  if (more) addMore(more);
+  if (remove) removeItem(remove);
+});
