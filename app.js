@@ -6,6 +6,14 @@ import { firebaseConfig } from "./firebase-config.js";
 const fb = initializeApp(firebaseConfig), auth = getAuth(fb), db = getFirestore(fb);
 const $ = id => document.getElementById(id);
 const TERM = 30, SOON = 7;
+document.head.insertAdjacentHTML("beforeend", `<style>li.redeemed{border-left-color:#6ea8fe!important;background:#13233b!important}.redeemed .status{color:#6ea8fe;font-weight:700;text-transform:uppercase}</style>`);
+// Tabs on a customer's profile
+const CUST_TABS = {
+  Open: r => r.status === "open",
+  Redeemed: r => r.status === "redeemed",
+  "Not redeemed": r => r.status === "stock" || r.status === "sold"
+};
+let ctab = sessionStorage.getItem("ctab") || "Open";
 const stamp = r => r.created?.toDate ? `<p><small>Added ${r.created.toDate().toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" })}</small></p>` : "";
 const ref = r => r.no ? "CB#" + r.no : r.id.slice(0, 6);
 // Save a record with the next ticket number
@@ -134,7 +142,9 @@ function render() {
     html = `<li><p><b>${esc(c.name || "")}</b>, ${esc(c.phone || "")}</p>
       <p>${esc(c.email || "No email")}</p><p>${esc(c.address || "No address")}</p>
       <p>${live.length} open, ${money(live.reduce((s, r) => s + r.loan + r.interest, 0))} repayable</p>
-      <button data-new="${esc(cust)}">New buyback</button><button data-cust="">Back</button></li>` + all.map(card).join("");
+      <button data-new="${esc(cust)}">New buyback</button><button data-cust="">Back</button>
+      <nav>${Object.keys(CUST_TABS).map(k => `<button class="${k === ctab ? "on" : ""}" data-ctab="${k}">${k} (${all.filter(CUST_TABS[k]).length})</button>`).join("")}</nav></li>` +
+      (all.filter(CUST_TABS[ctab]).map(card).join("") || "<li>Nothing here.</li>");
   } else if (tab === "Customers") {
     const people = new Map(rows.filter(r => !r.manual && match(r)).map(r => [key(r), r]));
     html = [...people].sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([k, r]) => {
@@ -159,7 +169,7 @@ function card(r) {
       ${r.status === "stock" ? `<button data-act="sell" data-id="${r.id}">Mark sold</button>` : ""}
     </li>`;
     const n = daysLeft(r.due), isOpen = r.status === "open";
-    const cls = !isOpen ? "" : n < 0 ? "late" : n <= SOON ? "soon" : "";
+    const cls = r.status === "redeemed" ? "redeemed" : !isOpen ? "" : n < 0 ? "late" : n <= SOON ? "soon" : "";
     const status = !isOpen ? r.status : n < 0 ? `${-n} days overdue` : n === 0 ? "Due today" : `${n} days left`;
     const stocked = r.status === "stock";
     const paid = r.payments.filter(p => p.type === "extend");
@@ -229,4 +239,7 @@ $("addStock").onsubmit = async e => {
 
 $("search").oninput = () => { cust = null; render(); };
 $("tabs").onclick = e => { if (e.target.dataset.tab) { tab = e.target.dataset.tab; cust = null; render(); } };
-$("list").onclick = e => { const { act: a, id, cust: c } = e.target.dataset; if (a) act(id, a); else if (c !== undefined) { cust = c || null; render(); } };
+$("list").onclick = e => { const { act: a, id, cust: c, ctab: t } = e.target.dataset;
+  if (a) act(id, a);
+  else if (t) { ctab = t; sessionStorage.setItem("ctab", t); render(); }
+  else if (c !== undefined) { cust = c || null; ctab = "Open"; sessionStorage.setItem("ctab", ctab); render(); } };
