@@ -5,7 +5,7 @@ import { getFirestore, collection, doc, getDoc, onSnapshot } from "https://www.g
 const auth = getAuth(getApp()), db = getFirestore(getApp());
 const money = p => "£" + (p / 100).toLocaleString("en-GB", { minimumFractionDigits: 2 });
 const sum = (a, f) => a.reduce((t, x) => t + f(x), 0);
-let stop, stopIds, rows = [], ids = [], year = "", view = "Overview", metric = "earned";
+let stop, stopIds, rows = [], ids = [], year = "", view = sessionStorage.getItem("view") || "Overview", metric = "earned";
 const METRICS = { earned: ["Earned", true], lent: ["Money lent", true], interest: ["Interest received", true], sales: ["Sales", true],
   loans: ["New loans", false], extended: ["Extensions", false], redeemed: ["Redeemed", false], sold: ["Items sold", false] };
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -131,7 +131,7 @@ panel.addEventListener("click", e => {
     a.download = `cash-buys-${metric}-${year || "last-12-months"}.png`;
     a.click();
   });
-  if (e.target.dataset.view) { view = e.target.dataset.view; draw(); }
+  if (e.target.dataset.view) { view = e.target.dataset.view; sessionStorage.setItem("view", view); draw(); }
 });
 
 panel.addEventListener("change", e => {
