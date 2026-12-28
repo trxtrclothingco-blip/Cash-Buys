@@ -5,7 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cash Buys buybacks</title>
 <link rel="stylesheet" href="style.css">
-<style>#buybacks li{border-top:1px solid var(--line);border-right:1px solid var(--line);border-bottom:1px solid var(--line)}</style>
 </head>
 <body>
 <header><img src="logo.jpeg" alt="Cash Buys logo" width="96" height="96" style="border-radius:50%"><button id="out" hidden>Sign out</button></header>
@@ -26,17 +25,15 @@
       <label>Address <input name="address"></label>
       <label>Item (include serial or IMEI) <input name="item" required></label>
       <label>Loan amount £ <input name="loan" type="number" min="1" step="0.01" required></label>
-      <label>Interest % per 30 days <input name="rate" type="number" min="0" step="0.1" value="30" required></label>
+      <label>Interest % per 28 days <input name="rate" type="number" min="0" step="0.1" value="30" required></label>
       <label>Date taken <input name="start" type="date" required></label>
       <p id="preview"></p>
       <button class="main">Save buyback</button>
     </form>
   </details>
   <input id="search" type="search" placeholder="Search name, phone, email, address or item">
-  <details id="buybacks" class="panel"><summary>Buybacks</summary>
-    <nav id="tabs"></nav>
-    <ul id="list"></ul>
-  </details>
+  <nav id="tabs"></nav>
+  <ul id="list"></ul>
 </main>
 <script type="module" src="app.js"></script>
 <script type="module" src="staff.js"></script>
@@ -45,6 +42,5 @@
 <script type="module" src="tools.js"></script>
 <script type="module" src="plus.js"></script>
 <script type="module" src="backups.js"></script>
-<script>document.getElementById("search").addEventListener("input", () => document.getElementById("buybacks").open = true);</script>
 </body>
 </html>
