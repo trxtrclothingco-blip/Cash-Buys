@@ -50,10 +50,8 @@ function callList() {
   const due = rows.filter(r => r.status === "open" && days(r.due) >= -1).sort((a, b) => a.due.localeCompare(b.due));
   calls.querySelector("summary").textContent = `Daily call list (${due.length})`;
   calls.querySelector("div").innerHTML = due.map(r => {
-    const n = digits(r.phone).replace(/^0/, "44");
-    const text = encodeURIComponent(`Hi ${r.name}, your ${r.item} is due on ${r.due.split("-").reverse().join("/")}. Cash Buys`);
     return `<p><b>${esc(r.name)}</b>, ${esc(r.item)}, ${days(r.due) > 0 ? days(r.due) + " days overdue" : days(r.due) === 0 ? "due today" : "due tomorrow"}<br>
-      <a href="tel:${esc(r.phone)}">Call</a> &nbsp; <a href="https://wa.me/${n}?text=${text}">WhatsApp</a></p>`;
+      <a href="tel:${esc(r.phone)}">Call</a> &nbsp; <a href="${window.waLink(r)}">WhatsApp</a></p>`;
   }).join("") || "<p>Nobody to call.</p>";
 }
 
@@ -81,9 +79,9 @@ document.addEventListener("buyback-created", async e => {
   const second = $("print").querySelector('div[style*="break-before"]');
   if (second) { second.insertAdjacentHTML("beforebegin", line); second.insertAdjacentHTML("beforeend", line); }
   // Ask for the signature, then print both copies with it on
-  actions.sign(e.detail, "", async () => {
-    await window.fillAgreement(e.detail.id, e.detail.phone);
-    window.print();
+  actions.sign(e.detail, "", (signed, checked) => {
+    window.applyAgreement(signed, checked);
+    window.print(); // runs inside the Save tap, so Safari allows it
   }).catch(() => alert("Could not open the signature box."));
   try {
     await setDoc(doc(db, "extras", e.detail.id), { condition, note, photo: file ? await shrink(file) : "", by: auth.currentUser.email, at: serverTimestamp() });
@@ -111,19 +109,22 @@ const actions = {
       // Signed copy goes in the print preview, which has Print and Close buttons
       const sheet = $("print"), when = old.at?.toDate?.().toLocaleString("en-GB") || "";
       sheet.innerHTML = `<nav><button data-print>Print</button> <button data-shut>Close</button></nav>
-        <h2>Cash Buys</h2><p>36 King St, Bridlington YO15 2DQ, 07380 721938</p>
+        <h2>Cash Buys</h2><p>36 King Street, Bridlington YO15 2DQ, 07380 721938</p>
         <h3>Signed agreement ${esc(r.no ? "CB#" + r.no : r.id.slice(0, 6))}</h3><p>${esc(old.terms)}</p>
         <p>Customer signature:</p><img src="${esc(old.image)}" alt="Signature" style="width:80mm;max-width:100%;border-bottom:1px solid #000">
         ${old.staffImage ? `<p>Staff signature:</p><img src="${esc(old.staffImage)}" alt="Staff signature" style="width:80mm;max-width:100%;border-bottom:1px solid #000">` : ""}<p>Signed ${esc(when)}. Witnessed by ${esc(old.staffName || old.by)}</p>`;
       sheet.classList.add("show");
       return;
     }
-    const terms = `${r.name} sells ${r.item} for ${money(r.loan)} and may buy it back for ${money(r.loan + r.interest)} by ${r.due.split("-").reverse().join("/")}. It can be extended 30 days for ${money(r.interest)}, or Cash Buys may sell it if it is not bought back or extended in time. The fee does not reduce the buy-back price. They confirm they are 18 or over, own the item, it is not stolen and no finance is owed on it.`;
+    const terms = `${r.name}, ${r.item}. Sale amount ${money(r.loan)}. Buy back fee ${money(r.loan + r.interest)} by ${r.due.split("-").reverse().join("/")}. ${window.buyBack}`;
     const canvas = who => `<p><b>${who} signature</b> <button type="button" data-clear="${who}">Clear</button></p>
       <canvas data-who="${who}" width="600" height="220" style="width:100%;background:#fff;border-radius:8px;touch-action:none"></canvas>`;
     open(`<p>${esc(terms)}</p>${canvas("Customer")}${canvas("Staff")}
       <p><button type="button" class="main" data-save>Save signatures</button></p>`);
     const drawn = {};
+    let me, checked;
+    getDoc(doc(db, "staff", auth.currentUser.uid)).then(d => me = d.data()).catch(() => {});
+    getDoc(doc(db, "customerids", digits(r.phone))).then(d => checked = d.data()).catch(() => {});
     for (const c of box.querySelectorAll("canvas")) {
       const g = c.getContext("2d"), who = c.dataset.who;
       let down = false;
@@ -136,12 +137,13 @@ const actions = {
     box.querySelector("[data-save]").onclick = async () => {
       if (!drawn.Customer || !drawn.Staff) return alert("Both the customer and staff need to sign.");
       const image = who => box.querySelector(`canvas[data-who="${who}"]`).toDataURL();
+      const signed = { terms, image: image("Customer"), staffImage: image("Staff"), staffName: me?.name || auth.currentUser.email, by: auth.currentUser.email };
+      box.close();
+      done?.(signed, checked); // print first: no waiting between the tap and printing
       try {
-        const me = (await getDoc(doc(db, "staff", auth.currentUser.uid))).data?.();
-        await setDoc(item, { terms, image: image("Customer"), staffImage: image("Staff"), staffName: me?.name || auth.currentUser.email, by: auth.currentUser.email, at: serverTimestamp() });
-        box.close();
-        done ? await done() : alert("Signatures saved.");
-      } catch { alert("Not saved. Check the rules are published."); }
+        await setDoc(item, { ...signed, at: serverTimestamp() });
+        if (!done) alert("Signatures saved.");
+      } catch (err) { alert("Signature not saved, please sign again: " + (err.code || err.message)); }
     };
   },
   async note(r, phone) {
