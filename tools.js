@@ -55,8 +55,20 @@ const print = (html, bare) => {
   sheet.classList.add("show");
   sheet.scrollTop = 0;
 };
+// Print from a new page holding only the document
+window.printSheet = () => {
+  const w = window.open("", "_blank");
+  if (!w) return window.print();
+  const copy = sheet.cloneNode(true);
+  copy.querySelector("nav")?.remove();
+  w.document.write(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base href="${document.baseURI}"><title>Cash Buys</title>
+    <style>@page{size:A4;margin:15mm}body{font:13px sans-serif;background:#fff;color:#000;padding:16px}button{font-size:18px;padding:12px 24px}@media print{nav{display:none}body{padding:0}}</style>
+    <nav><button onclick="print()">Print</button> <button onclick="close()">Close</button></nav>${copy.innerHTML}`);
+  w.document.close();
+  Promise.all([...w.document.images].map(i => i.decode().catch(() => {}))).then(() => { w.focus(); w.print(); });
+};
 sheet.onclick = e => {
-  if (e.target.dataset.print !== undefined) window.print();
+  if (e.target.dataset.print !== undefined) window.printSheet();
   if (e.target.dataset.shut !== undefined) sheet.classList.remove("show");
 };
 const sign = t => `<p style="margin-top:28px">${t}: ______________________________</p>`;
@@ -83,7 +95,7 @@ buy.querySelector("form").onsubmit = e => {
   print(`<p>Name and address: ${esc(f.who.value)}</p><p>Date: ${nice(today())}<br>Sale amount: <b>${money(Math.round(f.amount.value * 100))}</b><br>Product: ${esc(f.item.value)}</p>
     <p>${OWNS} You understand that this is for the full sale of the item/s and the item/s will legally be owned by Cash Buys from the date shown.</p>
     ${sign("Representing Cash Buys")}${sign("Customer signature")}`);
-  window.print();
+  window.printSheet();
 };
 
 // Fill signatures, date and ID onto the agreement on screen
@@ -163,7 +175,7 @@ function receiptForm(r) {
       (vat ? `<p>Net: ${money(net)}<br>VAT (20%): ${money(vat)}${SHOP.vatNumber ? "<br>VAT number: " + esc(SHOP.vatNumber) : ""}</p>` : "") +
       `<p>Total paid: <b>${money(net + vat)}</b></p><p>${box("Cash")} &nbsp; ${box("Card")}</p>` +
       (sale ? `<h3>Returns policy</h3><p>${esc(SHOP.returns)}</p>` : ""));
-    window.print();
+    window.printSheet();
   };
   till.showModal();
 }
@@ -402,4 +414,3 @@ onAuthStateChanged(auth, async user => {
   stopPapers = onSnapshot(collection(db, "agreements"), s => { agreements = s.docs.map(d => ({ id: d.id, ...d.data() })); listPapers(); });
   stop = onSnapshot(collection(db, "buybacks"), s => { rows = s.docs.map(d => ({ id: d.id, ...d.data() })); summary(); decorate(); });
 });
-
