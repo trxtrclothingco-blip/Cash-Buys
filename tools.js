@@ -69,14 +69,27 @@ const terms = (r, copy) => `<h3>${copy}: sale and buy-back agreement ${esc(r.ref
   3. If the item is not bought back or extended in time, ${esc(SHOP.name)} may sell it.<br>
   4. The seller confirms they are 18 or over, own the item, it is not stolen and no finance is owed on it.</p>
   ${sign("Seller signature")}${sign("Date")}${sign("Staff signature")}${sign("ID seen")}`;
+// Fill signatures, date and ID onto the agreement on screen
+async function fill(id, phone) {
+  const read = async (c, k) => (await getDoc(doc(db, c, k)).catch(() => null))?.data?.();
+  const signed = await read("signatures", id), checked = await read("customerids", digits(phone));
+  const picture = src => `<img src="${esc(src)}" alt="Signature" style="width:60mm;vertical-align:bottom;border-bottom:1px solid #000">`;
+  const lines = {};
+  if (signed?.image) {
+    lines["Seller signature"] = picture(signed.image);
+    lines["Date"] = signed.at?.toDate?.().toLocaleDateString("en-GB") || nice(today());
+    lines["Staff signature"] = (signed.staffImage ? picture(signed.staffImage) + " " : "") + esc(signed.staffName || signed.by);
+  }
+  if (checked) lines["ID seen"] = `&#10004; Verified: ${esc(checked.type)} ending ${esc(checked.last4)}`;
+  for (const p of sheet.querySelectorAll("p")) {
+    const label = Object.keys(lines).find(k => p.textContent.startsWith(k + ":"));
+    if (label) p.innerHTML = `${label}: ${lines[label]}`;
+  }
+}
+window.fillAgreement = fill;
 const agreement = async r => {
   print(terms(r, "Shop copy") + `<div style="break-before:page"><h2>${esc(SHOP.name)}</h2><p>${esc(SHOP.address)}, ${esc(SHOP.phone)}</p>${terms(r, "Customer copy")}</div>`);
-  if (!r.id) return; // a brand new buyback isn't signed yet
-  const signed = (await getDoc(doc(db, "signatures", r.id)).catch(() => null))?.data?.();
-  if (!signed?.image) return;
-  for (const p of sheet.querySelectorAll("p"))
-    if (p.textContent.startsWith("Seller signature:"))
-      p.innerHTML = `Seller signature: <img src="${esc(signed.image)}" alt="Signature" style="width:60mm;vertical-align:bottom;border-bottom:1px solid #000"> ${signed.at?.toDate?.().toLocaleDateString("en-GB") || ""}`;
+  if (r.id) await fill(r.id, r.phone); // a brand new buyback is filled after signing
 };
 
 // Loan agreements list
