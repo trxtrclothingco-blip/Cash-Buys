@@ -81,10 +81,8 @@ document.addEventListener("buyback-created", async e => {
   const second = $("print").querySelector('div[style*="break-before"]');
   if (second) { second.insertAdjacentHTML("beforebegin", line); second.insertAdjacentHTML("beforeend", line); }
   // Ask for the signature, then print both copies with it on
-  actions.sign(e.detail, "", image => {
-    for (const p of $("print").querySelectorAll("p"))
-      if (p.textContent.startsWith("Seller signature:"))
-        p.innerHTML = `Seller signature: <img src="${image}" alt="Signature" style="width:60mm;vertical-align:bottom;border-bottom:1px solid #000"> ${today().split("-").reverse().join("/")}`;
+  actions.sign(e.detail, "", async () => {
+    await window.fillAgreement(e.detail.id, e.detail.phone);
     window.print();
   }).catch(() => alert("Could not open the signature box."));
   try {
@@ -116,27 +114,33 @@ const actions = {
         <h2>Cash Buys</h2><p>36 King St, Bridlington YO15 2DQ, 07380 721938</p>
         <h3>Signed agreement ${esc(r.no ? "CB#" + r.no : r.id.slice(0, 6))}</h3><p>${esc(old.terms)}</p>
         <p>Customer signature:</p><img src="${esc(old.image)}" alt="Signature" style="width:80mm;max-width:100%;border-bottom:1px solid #000">
-        <p>Signed ${esc(when)}. Witnessed by ${esc(old.by)}</p>`;
+        ${old.staffImage ? `<p>Staff signature:</p><img src="${esc(old.staffImage)}" alt="Staff signature" style="width:80mm;max-width:100%;border-bottom:1px solid #000">` : ""}<p>Signed ${esc(when)}. Witnessed by ${esc(old.staffName || old.by)}</p>`;
       sheet.classList.add("show");
       return;
     }
     const terms = `${r.name} sells ${r.item} for ${money(r.loan)} and may buy it back for ${money(r.loan + r.interest)} by ${r.due.split("-").reverse().join("/")}. It can be extended 30 days for ${money(r.interest)}, or Cash Buys may sell it if it is not bought back or extended in time. The fee does not reduce the buy-back price. They confirm they are 18 or over, own the item, it is not stolen and no finance is owed on it.`;
-    open(`<h3>Customer signature</h3><p>${esc(terms)}</p>
-      <canvas width="600" height="220" style="width:100%;background:#fff;border-radius:8px;touch-action:none"></canvas>
-      <p><button type="button" data-clear>Clear</button> <button type="button" class="main" data-save>Save signature</button></p>`);
-    const c = box.querySelector("canvas"), g = c.getContext("2d");
-    let down = false, drawn = false;
-    const at = e => { const b = c.getBoundingClientRect(); return [(e.clientX - b.left) * 600 / b.width, (e.clientY - b.top) * 220 / b.height]; };
-    c.onpointerdown = e => { down = true; g.lineWidth = 3; g.beginPath(); g.moveTo(...at(e)); };
-    c.onpointermove = e => { if (down) { g.lineTo(...at(e)); g.stroke(); drawn = true; } };
-    c.onpointerup = c.onpointercancel = () => down = false;
-    box.querySelector("[data-clear]").onclick = () => { g.clearRect(0, 0, 600, 220); drawn = false; };
+    const canvas = who => `<p><b>${who} signature</b> <button type="button" data-clear="${who}">Clear</button></p>
+      <canvas data-who="${who}" width="600" height="220" style="width:100%;background:#fff;border-radius:8px;touch-action:none"></canvas>`;
+    open(`<p>${esc(terms)}</p>${canvas("Customer")}${canvas("Staff")}
+      <p><button type="button" class="main" data-save>Save signatures</button></p>`);
+    const drawn = {};
+    for (const c of box.querySelectorAll("canvas")) {
+      const g = c.getContext("2d"), who = c.dataset.who;
+      let down = false;
+      const at = e => { const b = c.getBoundingClientRect(); return [(e.clientX - b.left) * 600 / b.width, (e.clientY - b.top) * 220 / b.height]; };
+      c.onpointerdown = e => { down = true; g.lineWidth = 3; g.beginPath(); g.moveTo(...at(e)); };
+      c.onpointermove = e => { if (down) { g.lineTo(...at(e)); g.stroke(); drawn[who] = true; } };
+      c.onpointerup = c.onpointercancel = () => down = false;
+      box.querySelector(`[data-clear="${who}"]`).onclick = () => { g.clearRect(0, 0, 600, 220); drawn[who] = false; };
+    }
     box.querySelector("[data-save]").onclick = async () => {
-      if (!drawn) return alert("Please sign first.");
+      if (!drawn.Customer || !drawn.Staff) return alert("Both the customer and staff need to sign.");
+      const image = who => box.querySelector(`canvas[data-who="${who}"]`).toDataURL();
       try {
-        await setDoc(item, { terms, image: c.toDataURL(), by: auth.currentUser.email, at: serverTimestamp() });
+        const me = (await getDoc(doc(db, "staff", auth.currentUser.uid))).data?.();
+        await setDoc(item, { terms, image: image("Customer"), staffImage: image("Staff"), staffName: me?.name || auth.currentUser.email, by: auth.currentUser.email, at: serverTimestamp() });
         box.close();
-        done ? done(c.toDataURL()) : alert("Signature saved.");
+        done ? await done() : alert("Signatures saved.");
       } catch { alert("Not saved. Check the rules are published."); }
     };
   },
