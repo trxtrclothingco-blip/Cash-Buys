@@ -57,6 +57,8 @@ function callList() {
   }).join("") || "<p>Nobody to call.</p>";
 }
 
+$("add").querySelector("button.main").textContent = "Sign and print";
+
 // Condition ticks and photo on the Add buyback form
 const CHECKS = ["Tested and working", "Charger", "Box", "Cables or remote", "Scratches", "Damage"];
 $("add").item.closest("label").insertAdjacentHTML("afterend", `<fieldset><legend>Condition</legend>
@@ -78,6 +80,13 @@ document.addEventListener("buyback-created", async e => {
   const line = `<p>Condition: ${esc(condition || "none ticked")}${note ? ". " + esc(note) : ""}</p>`;
   const second = $("print").querySelector('div[style*="break-before"]');
   if (second) { second.insertAdjacentHTML("beforebegin", line); second.insertAdjacentHTML("beforeend", line); }
+  // Ask for the signature, then print both copies with it on
+  actions.sign(e.detail, "", image => {
+    for (const p of $("print").querySelectorAll("p"))
+      if (p.textContent.startsWith("Seller signature:"))
+        p.innerHTML = `Seller signature: <img src="${image}" alt="Signature" style="width:60mm;vertical-align:bottom;border-bottom:1px solid #000"> ${today().split("-").reverse().join("/")}`;
+    window.print();
+  }).catch(() => alert("Could not open the signature box."));
   try {
     await setDoc(doc(db, "extras", e.detail.id), { condition, note, photo: file ? await shrink(file) : "", by: auth.currentUser.email, at: serverTimestamp() });
   } catch { alert("Buyback saved, but the photo and condition were not."); }
@@ -97,11 +106,21 @@ const actions = {
     const x = (await getDoc(doc(db, "extras", r.id))).data?.();
     open(`<h3>Photo and condition</h3><p>${esc(x?.condition || "Nothing recorded")}<br>${esc(x?.note)}</p>${x?.photo ? `<img src="${esc(x.photo)}" alt="Item" style="width:100%">` : ""}`);
   },
-  async sign(r) {
+  async sign(r, k, done) {
     const item = doc(db, "signatures", r.id);
     const old = (await getDoc(item)).data?.();
-    if (old?.image) return open(`<h3>Signed</h3><p>${esc(old.terms)}</p><img src="${esc(old.image)}" alt="Signature" style="width:100%;background:#fff">`);
-    const terms = `${r.name} sells ${r.item} for ${money(r.loan)} and may buy it back for ${money(r.loan + r.interest)} by ${r.due.split("-").reverse().join("/")}. It can be extended 30 days for ${money(r.interest)}, or sold if not bought back. They confirm they own it, are 18 or over and no finance is owed on it.`;
+    if (old?.image) {
+      // Signed copy goes in the print preview, which has Print and Close buttons
+      const sheet = $("print"), when = old.at?.toDate?.().toLocaleString("en-GB") || "";
+      sheet.innerHTML = `<nav><button data-print>Print</button> <button data-shut>Close</button></nav>
+        <h2>Cash Buys</h2><p>36 King St, Bridlington YO15 2DQ, 07380 721938</p>
+        <h3>Signed agreement ${esc(r.no ? "CB#" + r.no : r.id.slice(0, 6))}</h3><p>${esc(old.terms)}</p>
+        <p>Customer signature:</p><img src="${esc(old.image)}" alt="Signature" style="width:80mm;max-width:100%;border-bottom:1px solid #000">
+        <p>Signed ${esc(when)}. Witnessed by ${esc(old.by)}</p>`;
+      sheet.classList.add("show");
+      return;
+    }
+    const terms = `${r.name} sells ${r.item} for ${money(r.loan)} and may buy it back for ${money(r.loan + r.interest)} by ${r.due.split("-").reverse().join("/")}. It can be extended 30 days for ${money(r.interest)}, or Cash Buys may sell it if it is not bought back or extended in time. The fee does not reduce the buy-back price. They confirm they are 18 or over, own the item, it is not stolen and no finance is owed on it.`;
     open(`<h3>Customer signature</h3><p>${esc(terms)}</p>
       <canvas width="600" height="220" style="width:100%;background:#fff;border-radius:8px;touch-action:none"></canvas>
       <p><button type="button" data-clear>Clear</button> <button type="button" class="main" data-save>Save signature</button></p>`);
@@ -117,7 +136,7 @@ const actions = {
       try {
         await setDoc(item, { terms, image: c.toDataURL(), by: auth.currentUser.email, at: serverTimestamp() });
         box.close();
-        alert("Signature saved.");
+        done ? done(c.toDataURL()) : alert("Signature saved.");
       } catch { alert("Not saved. Check the rules are published."); }
     };
   },
