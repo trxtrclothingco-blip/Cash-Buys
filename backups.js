@@ -87,3 +87,14 @@ onAuthStateChanged(auth, async user => {
   backup(false);
   timer = setInterval(() => backup(false), 36e5);
 });
+
+// Keep the same sections open and the same place on screen after a refresh
+const sections = [...app.querySelectorAll("details.panel")];
+const name = d => d.querySelector("summary").textContent;
+const opened = JSON.parse(sessionStorage.getItem("open") || "null");
+if (opened) sections.forEach(d => d.open = opened.includes(name(d)));
+sections.forEach(d => d.addEventListener("toggle", () =>
+  sessionStorage.setItem("open", JSON.stringify(sections.filter(x => x.open).map(name)))));
+const place = Number(sessionStorage.getItem("scroll") || 0);
+addEventListener("pagehide", () => sessionStorage.setItem("scroll", scrollY));
+if (place) setTimeout(() => scrollTo(0, place), 1500);
