@@ -219,6 +219,11 @@ const actions = {
 function decorate() {
   for (const li of $("list").children) {
     const head = li.querySelector("[data-new]");
+    if (head) {
+      li.querySelector(".idok")?.remove();
+      const id = ids[head.dataset.new];
+      if (id) li.querySelector("p").insertAdjacentHTML("afterend", `<p class="idok" style="color:var(--brand)"><b>&#10004; ID verified</b> (${esc(id.type)} ending ${esc(id.last4)})</p>`);
+    }
     if (head && !li.querySelector("[data-idcheck]"))
       head.insertAdjacentHTML("beforebegin", `<button data-idcheck="${esc(head.dataset.new)}">ID check</button>`);
     if (head && !li.querySelector(".sum")) {
@@ -348,7 +353,7 @@ onAuthStateChanged(auth, async user => {
   if (auth.currentUser !== user) return;
   owner = me?.data()?.role === "owner";
   data.hidden = !owner;
-  stopIds = onSnapshot(collection(db, "customerids"), s => { ids = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); showId(); });
+  stopIds = onSnapshot(collection(db, "customerids"), s => { ids = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); showId(); decorate(); });
   stopPapers = onSnapshot(collection(db, "agreements"), s => { agreements = s.docs.map(d => ({ id: d.id, ...d.data() })); listPapers(); });
   stop = onSnapshot(collection(db, "buybacks"), s => { rows = s.docs.map(d => ({ id: d.id, ...d.data() })); summary(); decorate(); });
 });
