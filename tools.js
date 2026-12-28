@@ -3,7 +3,7 @@ import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/
 import { getFirestore, collection, doc, getDoc, onSnapshot, setDoc, writeBatch, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 // Shop details. Add the returns policy between the quotes when agreed
-const SHOP = { name: "Cash Buys", address: "36 King St, Bridlington YO15 2DQ", phone: "07380 721938", returns: "", vatNumber: "" };
+const SHOP = { name: "Cash Buys", address: "36 King Street, Bridlington YO15 2DQ", phone: "07380 721938", returns: "All electrical items come with a 90 day fault warranty. Any items deemed to have a fault will need to be subjected to a 24 hour test to verify the fault. Any item that is found to have a fault will be repaired or replaced first. If no such action can be taken then a credit note will be offered, or a refund to the value of the item at the time of purchase. This is subject to the findings and discretion of the management.", vatNumber: "" };
 const ref = r => r.no ? "CB#" + r.no : r.id.slice(0, 6);
 
 const auth = getAuth(getApp()), db = getFirestore(getApp());
@@ -51,7 +51,7 @@ banner.onclick = e => {
 
 // Printing
 const print = (html, bare) => {
-  sheet.innerHTML = `<nav><button data-print>Print</button><button data-shut>Close</button></nav>` + (bare ? "" : `<h2>${esc(SHOP.name)}</h2><p>${esc(SHOP.address)}, ${esc(SHOP.phone)}</p>`) + html;
+  sheet.innerHTML = `<nav><button data-print>Print</button><button data-shut>Close</button></nav>` + (bare ? "" : `${LOGO}<h2>${esc(SHOP.name)}</h2><p>${esc(SHOP.address)}, ${esc(SHOP.phone)}</p>`) + html;
   sheet.classList.add("show");
   sheet.scrollTop = 0;
 };
@@ -60,25 +60,44 @@ sheet.onclick = e => {
   if (e.target.dataset.shut !== undefined) sheet.classList.remove("show");
 };
 const sign = t => `<p style="margin-top:28px">${t}: ______________________________</p>`;
-const terms = (r, copy) => `<h3>${copy}: sale and buy-back agreement ${esc(r.ref)}</h3>
-  <p>Seller: ${esc(r.name)}<br>Address: ${esc(r.address)}<br>Phone: ${esc(r.phone)}</p>
-  <p>Item: ${esc(r.item)}</p>
-  <p>Price paid to seller: <b>${money(r.loan)}</b> on ${nice(r.start)}<br>Buy-back price: <b>${money(r.loan + r.interest)}</b> by <b>${nice(r.due)}</b></p>
-  <p><b>Terms and conditions</b><br>1. The seller sells the item to ${esc(SHOP.name)} for the price paid and may buy it back at the buy-back price by the date shown.<br>
-  2. The date can be moved by 30 days by paying ${money(r.interest)} on or before it. This fee does not reduce the buy-back price.<br>
-  3. If the item is not bought back or extended in time, ${esc(SHOP.name)} may sell it.<br>
-  4. The seller confirms they are 18 or over, own the item, it is not stolen and no finance is owed on it.</p>
-  ${sign("Seller signature")}${sign("Date")}${sign("Staff signature")}${sign("ID seen")}`;
+const LOGO = `<img src="logo.jpeg" alt="Cash Buys" style="width:30mm">`;
+const OWNS = "By signing this contract you confirm that you are the legal owner of the product/s and you have the legal right to sell this item/s. You also confirm that the item/s are to the best of your knowledge in good working order and have no debt standing upon the product/s.";
+window.buyBack = `${OWNS} Upon sale of the listed item/s, Cash Buys grants you the option to come back within 28 days to repurchase the item/s for the arranged buy back fee we have agreed upon.`;
+const terms = (r, copy) => `<h3>${copy}: contract ${esc(r.ref)}</h3>
+  <p>Name and address: ${esc(r.name)}, ${esc(r.address)}<br>Phone: ${esc(r.phone)}</p>
+  <p>Date: ${nice(r.start)}<br>Sale amount: <b>${money(r.loan)}</b><br>Product: ${esc(r.item)}</p>
+  <p>Buy back fee: <b>${money(r.loan + r.interest)}</b> by <b>${nice(r.due)}</b></p>
+  <p>${window.buyBack}</p>
+  ${sign("Representing Cash Buys")}${sign("Customer signature")}${sign("ID seen")}`;
+
+// Outright purchase (no buy back)
+const buy = el("details", `<summary>Sales contract (outright purchase)</summary><form>
+  <label>Name and address <input name="who" required></label>
+  <label>Sale amount £ <input name="amount" type="number" min="0.01" step="0.01" required></label>
+  <label>Product (include serial or IMEI) <input name="item" required></label>
+  <button class="main">Print contract</button></form>`, "panel");
+$("app").append(buy);
+buy.querySelector("form").onsubmit = e => {
+  e.preventDefault();
+  const f = e.target.elements;
+  print(`<p>Name and address: ${esc(f.who.value)}</p><p>Date: ${nice(today())}<br>Sale amount: <b>${money(Math.round(f.amount.value * 100))}</b><br>Product: ${esc(f.item.value)}</p>
+    <p>${OWNS} You understand that this is for the full sale of the item/s and the item/s will legally be owned by Cash Buys from the date shown.</p>
+    ${sign("Representing Cash Buys")}${sign("Customer signature")}`);
+  window.print();
+};
+
 // Fill signatures, date and ID onto the agreement on screen
 async function fill(id, phone) {
   const read = async (c, k) => (await getDoc(doc(db, c, k)).catch(() => null))?.data?.();
   const signed = await read("signatures", id), checked = await read("customerids", digits(phone));
+  apply(signed, checked);
+}
+function apply(signed, checked) {
   const picture = src => `<img src="${esc(src)}" alt="Signature" style="width:60mm;vertical-align:bottom;border-bottom:1px solid #000">`;
   const lines = {};
   if (signed?.image) {
-    lines["Seller signature"] = picture(signed.image);
-    lines["Date"] = signed.at?.toDate?.().toLocaleDateString("en-GB") || nice(today());
-    lines["Staff signature"] = (signed.staffImage ? picture(signed.staffImage) + " " : "") + esc(signed.staffName || signed.by);
+    lines["Customer signature"] = picture(signed.image);
+    lines["Representing Cash Buys"] = (signed.staffImage ? picture(signed.staffImage) + " " : "") + esc(signed.staffName || signed.by);
   }
   if (checked) lines["ID seen"] = `&#10004; Verified: ${esc(checked.type)} ending ${esc(checked.last4)}`;
   for (const p of sheet.querySelectorAll("p")) {
@@ -86,9 +105,9 @@ async function fill(id, phone) {
     if (label) p.innerHTML = `${label}: ${lines[label]}`;
   }
 }
-window.fillAgreement = fill;
+window.applyAgreement = apply;
 const agreement = async r => {
-  print(terms(r, "Shop copy") + `<div style="break-before:page"><h2>${esc(SHOP.name)}</h2><p>${esc(SHOP.address)}, ${esc(SHOP.phone)}</p>${terms(r, "Customer copy")}</div>`);
+  print(terms(r, "Shop copy") + `<div style="break-before:page">${LOGO}<h2>${esc(SHOP.name)}</h2><p>${esc(SHOP.address)}, ${esc(SHOP.phone)}</p>${terms(r, "Customer copy")}</div>`);
   if (r.id) await fill(r.id, r.phone); // a brand new buyback is filled after signing
 };
 
@@ -143,7 +162,8 @@ function receiptForm(r) {
     print(`<h3>Receipt ${esc(ref(r))}</h3><p>${esc(f.details.value)}</p><p>Date: ${nice(f.date.value)}</p>` +
       (vat ? `<p>Net: ${money(net)}<br>VAT (20%): ${money(vat)}${SHOP.vatNumber ? "<br>VAT number: " + esc(SHOP.vatNumber) : ""}</p>` : "") +
       `<p>Total paid: <b>${money(net + vat)}</b></p><p>${box("Cash")} &nbsp; ${box("Card")}</p>` +
-      (SHOP.returns ? `<p>Returns: ${esc(SHOP.returns)}</p>` : ""));
+      (sale ? `<h3>Returns policy</h3><p>${esc(SHOP.returns)}</p>` : ""));
+    window.print();
   };
   till.showModal();
 }
@@ -186,6 +206,10 @@ function labelForm(r) {
 
 // Save an asking price and record who changed it
 async function setPrice(r, price) {
+  const same = rows.filter(x => x.status === "stock" && x.item.trim().toLowerCase() === r.item.trim().toLowerCase());
+  for (const x of same) await savePrice(x, price);
+}
+async function savePrice(r, price) {
   const item = doc(db, "buybacks", r.id), log = doc(collection(item, "history"));
   const me = await getDoc(doc(db, "staff", auth.currentUser.uid));
   const { id, ...before } = r;
@@ -229,12 +253,12 @@ const actions = {
     const v = Math.round(Number(prompt("Asking price £", r.price ? r.price / 100 : "")) * 100);
     if (v > 0 && v !== r.price) await setPrice(r, v);
   },
-  whatsapp: r => {
-    const n = digits(r.phone).replace(/^0/, "").replace(/^(?=7\d{9}$)/, "44");
-    location.href = `https://wa.me/${n}?text=` + encodeURIComponent(
-      `Hi ${r.name}, your ${r.item} is due on ${nice(r.due)}. Buy back for ${money(r.loan + r.interest)} or extend for ${money(r.interest)}. ${SHOP.name}`);
-  }
+  whatsapp: r => { location.href = window.waLink(r); }
+
 };
+
+window.waLink = r => `https://wa.me/${digits(r.phone).replace(/^0/, "").replace(/^(?=7\d{9}$)/, "44")}?text=` + encodeURIComponent(
+  `Hi ${r.name}, your ${r.item} is due on ${nice(r.due)}. Buy back for ${money(r.loan + r.interest)} or extend for ${money(r.interest)}. ${SHOP.name}`);
 
 // Extra buttons and customer summary on the list
 function decorate() {
@@ -378,3 +402,4 @@ onAuthStateChanged(auth, async user => {
   stopPapers = onSnapshot(collection(db, "agreements"), s => { agreements = s.docs.map(d => ({ id: d.id, ...d.data() })); listPapers(); });
   stop = onSnapshot(collection(db, "buybacks"), s => { rows = s.docs.map(d => ({ id: d.id, ...d.data() })); summary(); decorate(); });
 });
+
