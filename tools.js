@@ -69,7 +69,15 @@ const terms = (r, copy) => `<h3>${copy}: sale and buy-back agreement ${esc(r.ref
   3. If the item is not bought back or extended in time, ${esc(SHOP.name)} may sell it.<br>
   4. The seller confirms they are 18 or over, own the item, it is not stolen and no finance is owed on it.</p>
   ${sign("Seller signature")}${sign("Date")}${sign("Staff signature")}${sign("ID seen")}`;
-const agreement = r => print(terms(r, "Shop copy") + `<div style="break-before:page"><h2>${esc(SHOP.name)}</h2><p>${esc(SHOP.address)}, ${esc(SHOP.phone)}</p>${terms(r, "Customer copy")}</div>`);
+const agreement = async r => {
+  print(terms(r, "Shop copy") + `<div style="break-before:page"><h2>${esc(SHOP.name)}</h2><p>${esc(SHOP.address)}, ${esc(SHOP.phone)}</p>${terms(r, "Customer copy")}</div>`);
+  if (!r.id) return; // a brand new buyback isn't signed yet
+  const signed = (await getDoc(doc(db, "signatures", r.id)).catch(() => null))?.data?.();
+  if (!signed?.image) return;
+  for (const p of sheet.querySelectorAll("p"))
+    if (p.textContent.startsWith("Seller signature:"))
+      p.innerHTML = `Seller signature: <img src="${esc(signed.image)}" alt="Signature" style="width:60mm;vertical-align:bottom;border-bottom:1px solid #000"> ${signed.at?.toDate?.().toLocaleDateString("en-GB") || ""}`;
+};
 
 // Loan agreements list
 const papers = el("details", `<summary>Loan agreements</summary><input type="search" placeholder="Search name, ticket, item or phone"><div></div>`, "panel");
