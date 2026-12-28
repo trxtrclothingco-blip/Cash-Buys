@@ -81,7 +81,7 @@ document.addEventListener("buyback-created", async e => {
   // Ask for the signature, then print both copies with it on
   actions.sign(e.detail, "", (signed, checked) => {
     window.applyAgreement(signed, checked);
-    window.print(); // runs inside the Save tap, so Safari allows it
+    window.printSheet(); // opened by the Save tap
   }).catch(() => alert("Could not open the signature box."));
   try {
     await setDoc(doc(db, "extras", e.detail.id), { condition, note, photo: file ? await shrink(file) : "", by: auth.currentUser.email, at: serverTimestamp() });
