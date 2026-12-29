@@ -86,17 +86,27 @@ const buy = el("details", `<summary>Sales contract (outright purchase)</summary>
 $("app").append(buy);
 const sf = buy.querySelector("form"), hits = buy.querySelector(".found");
 let matches = [];
+const fillSale = c => {
+  sf.elements.who.value = c.name || ""; sf.elements.tel.value = c.phone || ""; sf.elements.addr.value = c.address || "";
+};
 sf.elements.find.oninput = () => {
   const q = sf.elements.find.value.trim().toLowerCase();
   const all = [...rows.filter(r => !r.manual), ...agreements];
-  matches = [...new Map(all.filter(r => q && `${r.name} ${r.phone} ${r.address || ""}`.toLowerCase().includes(q)).map(r => [digits(r.phone), r])).values()].slice(0, 6);
+  // One entry per customer, keeping any detail saved on any of their records
+  const people = new Map();
+  for (const r of all) {
+    const k = digits(r.phone) || r.name, p = people.get(k) || {};
+    people.set(k, { name: p.name || r.name, phone: p.phone || r.phone, address: p.address || r.address });
+  }
+  matches = [...people.values()].filter(p => q && `${p.name} ${p.phone} ${p.address || ""}`.toLowerCase().includes(q)).slice(0, 6);
+  if (matches.length === 1) fillSale(matches[0]); // only one match: fill straight away
   hits.innerHTML = matches.map((r, i) => `<button type="button" data-i="${i}" style="display:block;width:100%;text-align:left">${esc(r.name)}, ${esc((r.address || "no address").split(",")[0])}, ${esc(r.phone)}</button>`).join("");
 };
 sf.addEventListener("click", e => {
   const { i, fresh } = e.target.dataset;
   if (i === undefined && fresh === undefined) return;
   const c = matches[i] || {};
-  sf.elements.who.value = c.name || ""; sf.elements.tel.value = c.phone || ""; sf.elements.addr.value = c.address || "";
+  fillSale(c);
   sf.elements.find.value = ""; hits.innerHTML = "";
   if (fresh !== undefined) sf.elements.who.focus();
 });
