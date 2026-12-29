@@ -101,7 +101,7 @@ async function act(id, type) {
     await runTransaction(db, async t => {
       const d = (await t.get(ref)).data();
       if (d.status !== "open" || d.due !== r.due) throw new Error("changed");
-      const change = { payments: [...d.payments, { type, amount, date: today(), by: auth.currentUser.email }] };
+      const change = { payments: [...d.payments, { type, amount, date: today(), at: new Date().toISOString(), by: auth.currentUser.email }] };
       if (type === "extend") change.due = addDays(d.due, TERM);
       else change.status = { redeem: "redeemed", stock: "stock" }[type];
       t.update(ref, change);
@@ -197,7 +197,7 @@ function sell(id) {
         const docs = [];
         for (const x of refs) docs.push((await t.get(x)).data());
         if (docs.some(d => d.status !== "stock")) throw new Error("changed");
-        docs.forEach((d, i) => t.update(refs[i], { status: "sold", payments: [...d.payments, { type: "sell", amount, date: today(), by: auth.currentUser.email }] }));
+        docs.forEach((d, i) => t.update(refs[i], { status: "sold", payments: [...d.payments, { type: "sell", amount, date: today(), at: new Date().toISOString(), by: auth.currentUser.email }] }));
       });
       sellBox.close();
     } catch { alert("Not saved. Check the record and your connection."); button.disabled = false; }
@@ -226,7 +226,7 @@ async function removeItem(id) {
     await runTransaction(db, async t => {
       const docs = [];
       for (const x of refs) docs.push((await t.get(x)).data());
-      docs.forEach((d, i) => t.update(refs[i], { payments: [...d.payments, { type: "removed", amount: 0, date: today(), by: auth.currentUser.email }] }));
+      docs.forEach((d, i) => t.update(refs[i], { payments: [...d.payments, { type: "removed", amount: 0, date: today(), at: new Date().toISOString(), by: auth.currentUser.email }] }));
     });
   } catch { alert("Not removed. Check your connection."); }
 }
