@@ -100,3 +100,16 @@ sections.forEach(d => d.addEventListener("toggle", () =>
 const place = Number(sessionStorage.getItem("scroll") || 0);
 addEventListener("pagehide", () => sessionStorage.setItem("scroll", scrollY));
 if (place) setTimeout(() => scrollTo(0, place), 1500);
+
+// Computer screens only: phones keep the layout they have
+document.head.insertAdjacentHTML("beforeend", `<style>@media(min-width:900px){
+body{max-width:100rem;padding:1rem 2rem}
+.layout{grid-template-columns:minmax(0,1fr) 20rem;gap:1.5rem}
+.layout>div:first-child{display:grid;grid-template-columns:1fr 1fr;gap:0 .8rem;align-items:start}
+.layout>div:first-child>#search,.layout>div:first-child>#tabs,.layout>div:first-child>#buybacks,.layout>div:first-child>details[open]{grid-column:1/-1}
+.layout>div:first-child>#search{order:-3}.layout>div:first-child>#tabs{order:-2;margin-top:0}
+.layout>div:first-child>details:not(#buybacks){order:-1}
+.layout>div:last-child{position:sticky;top:1rem;max-height:calc(100vh - 2rem);overflow-y:auto}
+.layout>div:last-child .panel{padding:.6rem .8rem;margin-bottom:.5rem}
+#add,#addStock{display:grid;grid-template-columns:1fr 1fr;gap:0 1rem;align-items:end}
+#add>div,#add>fieldset,#add>p,#add>button,#addStock>button{grid-column:1/-1}}</style>`);
