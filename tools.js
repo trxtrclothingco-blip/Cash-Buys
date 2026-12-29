@@ -3,7 +3,7 @@ import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/
 import { getFirestore, collection, doc, getDoc, onSnapshot, setDoc, writeBatch, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 // Shop details. Add the returns policy between the quotes when agreed
-const SHOP = { name: "Cash Buys", address: "36 King Street, Bridlington YO15 2DQ", phone: "07380 721938", returns: "All electrical items come with a 90 day fault warranty. Any items deemed to have a fault will need to be subjected to a 24 hour test to verify the fault. Any item that is found to have a fault will be repaired or replaced first. If no such action can be taken then a credit note will be offered, or a refund to the value of the item at the time of purchase. This is subject to the findings and discretion of the management.", vatNumber: "" };
+const SHOP = { name: "Cash Buys", address: "36 King Street, Bridlington YO15 2DQ", phone: "07380 721938", returns: "All electrical items come with a 90 day fault warranty. Any items deemed to have a fault will need to be subjected to a 24 hour test to verify the fault. Any item that is found to have a fault will be repaired or replaced first. If no such action can be taken then a credit note will be offered, or a refund to the value of the item at the time of purchase. This is subject to the findings and discretion of the management. Your statutory rights are not affected.", vatNumber: "" };
 const ref = r => r.no ? "CB#" + r.no : r.id.slice(0, 6);
 
 const auth = getAuth(getApp()), db = getFirestore(getApp());
@@ -47,6 +47,7 @@ banner.onclick = e => {
   if (!e.target.dataset.go) return;
   $("buybacks") && ($("buybacks").open = true);
   document.querySelector(`[data-tab="${e.target.dataset.go}"]`)?.click();
+  $("tabs").scrollIntoView({ behavior: "smooth" });
 };
 
 // Printing
@@ -55,18 +56,8 @@ const print = (html, bare) => {
   sheet.classList.add("show");
   sheet.scrollTop = 0;
 };
-// Print from a new page holding only the document
-window.printSheet = () => {
-  const w = window.open("", "_blank");
-  if (!w) return window.print();
-  const copy = sheet.cloneNode(true);
-  copy.querySelector("nav")?.remove();
-  w.document.write(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base href="${document.baseURI}"><title>Cash Buys</title>
-    <style>@page{size:A4;margin:15mm}body{font:13px sans-serif;background:#fff;color:#000;padding:16px}button{font-size:18px;padding:12px 24px}@media print{nav{display:none}body{padding:0}}</style>
-    <nav><button onclick="print()">Print</button> <button onclick="close()">Close</button></nav>${copy.innerHTML}`);
-  w.document.close();
-  Promise.all([...w.document.images].map(i => i.decode().catch(() => {}))).then(() => { w.focus(); w.print(); });
-};
+// Open the print settings straight from the tap, with no new tab
+window.printSheet = () => window.print();
 sheet.onclick = e => {
   if (e.target.dataset.print !== undefined) window.printSheet();
   if (e.target.dataset.shut !== undefined) sheet.classList.remove("show");
@@ -84,18 +75,72 @@ const terms = (r, copy) => `<h3>${copy}: contract ${esc(r.ref)}</h3>
 
 // Outright purchase (no buy back)
 const buy = el("details", `<summary>Sales contract (outright purchase)</summary><form>
-  <label>Name and address <input name="who" required></label>
+  <label>Existing customer <input name="find" type="search" placeholder="Name, phone or address"></label><div class="found"></div>
+  <p><button type="button" data-fresh>New customer</button></p>
+  <label>Name <input name="who" required></label>
+  <label>Phone <input name="tel" type="tel" required></label>
+  <label>Address <input name="addr" required></label>
   <label>Sale amount £ <input name="amount" type="number" min="0.01" step="0.01" required></label>
   <label>Product (include serial or IMEI) <input name="item" required></label>
-  <button class="main">Print contract</button></form>`, "panel");
+  <button class="main">Sign and print</button></form>`, "panel");
 $("app").append(buy);
-buy.querySelector("form").onsubmit = e => {
+const sf = buy.querySelector("form"), hits = buy.querySelector(".found");
+let matches = [];
+sf.elements.find.oninput = () => {
+  const q = sf.elements.find.value.trim().toLowerCase();
+  const all = [...rows.filter(r => !r.manual), ...agreements];
+  matches = [...new Map(all.filter(r => q && `${r.name} ${r.phone} ${r.address || ""}`.toLowerCase().includes(q)).map(r => [digits(r.phone), r])).values()].slice(0, 6);
+  hits.innerHTML = matches.map((r, i) => `<button type="button" data-i="${i}" style="display:block;width:100%;text-align:left">${esc(r.name)}, ${esc((r.address || "no address").split(",")[0])}, ${esc(r.phone)}</button>`).join("");
+};
+sf.addEventListener("click", e => {
+  const { i, fresh } = e.target.dataset;
+  if (i === undefined && fresh === undefined) return;
+  const c = matches[i] || {};
+  sf.elements.who.value = c.name || ""; sf.elements.tel.value = c.phone || ""; sf.elements.addr.value = c.address || "";
+  sf.elements.find.value = ""; hits.innerHTML = "";
+  if (fresh !== undefined) sf.elements.who.focus();
+});
+const saleHtml = a => `<p>Name and address: ${esc(a.name)}, ${esc(a.address)}<br>Phone: ${esc(a.phone)}</p>
+  <p>Date: ${nice(a.start)}<br>Sale amount: <b>${money(a.loan)}</b><br>Product: ${esc(a.item)}</p>
+  <p>${OWNS} You understand that this is for the full sale of the item/s and the item/s will legally be owned by Cash Buys from the date shown.</p>
+  ${sign("Representing Cash Buys")}${sign("Customer signature")}`;
+
+const pads = el("dialog", "");
+pads.style.cssText = "width:94%;max-width:32rem;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px";
+document.body.append(pads);
+sf.onsubmit = e => {
   e.preventDefault();
-  const f = e.target.elements;
-  print(`<p>Name and address: ${esc(f.who.value)}</p><p>Date: ${nice(today())}<br>Sale amount: <b>${money(Math.round(f.amount.value * 100))}</b><br>Product: ${esc(f.item.value)}</p>
-    <p>${OWNS} You understand that this is for the full sale of the item/s and the item/s will legally be owned by Cash Buys from the date shown.</p>
-    ${sign("Representing Cash Buys")}${sign("Customer signature")}`);
-  window.printSheet();
+  const f = sf.elements, id = "sale_" + Date.now();
+  const sale = { type: "sale", ref: "Sale " + nice(today()), no: 0, name: f.who.value.trim(), phone: f.tel.value.trim(), address: f.addr.value.trim(),
+    item: f.namedItem("item").value.trim(), loan: Math.round(f.amount.value * 100), start: today() };
+  print(saleHtml(sale));
+  const canvas = who => `<p><b>${who} signature</b></p><canvas data-who="${who}" width="600" height="220" style="width:100%;background:#fff;touch-action:none"></canvas>`;
+  pads.innerHTML = `${saleHtml(sale).split('<p style')[0]}${canvas("Customer")}${canvas("Staff")}
+    <p><button class="main" data-ok>Save and print</button> <button data-no>Cancel</button></p>`;
+  const drawn = {};
+  for (const c of pads.querySelectorAll("canvas")) {
+    const g = c.getContext("2d");
+    let down = false;
+    const at = v => { const r = c.getBoundingClientRect(); return [(v.clientX - r.left) * 600 / r.width, (v.clientY - r.top) * 220 / r.height]; };
+    c.onpointerdown = v => { down = true; g.lineWidth = 3; g.beginPath(); g.moveTo(...at(v)); };
+    c.onpointermove = v => { if (down) { g.lineTo(...at(v)); g.stroke(); drawn[c.dataset.who] = true; } };
+    c.onpointerup = c.onpointercancel = () => down = false;
+  }
+  pads.querySelector("[data-no]").onclick = () => { pads.close(); sheet.classList.remove("show"); };
+  pads.querySelector("[data-ok]").onclick = async () => {
+    if (!drawn.Customer || !drawn.Staff) return alert("Both the customer and staff need to sign.");
+    const image = who => pads.querySelector(`canvas[data-who="${who}"]`).toDataURL();
+    const signed = { image: image("Customer"), staffImage: image("Staff"), staffName: auth.currentUser.email, by: auth.currentUser.email };
+    pads.close();
+    apply(signed);
+    window.printSheet();
+    try {
+      await setDoc(doc(db, "signatures", id), { ...signed, at: serverTimestamp() });
+      await setDoc(doc(db, "agreements", id), { ...sale, by: auth.currentUser.email, at: serverTimestamp() });
+      sf.reset();
+    } catch (err) { alert("Sales contract not saved: " + (err.code || err.message)); }
+  };
+  pads.showModal();
 };
 
 // Fill signatures, date and ID onto the agreement on screen
@@ -119,6 +164,11 @@ function apply(signed, checked) {
 }
 window.applyAgreement = apply;
 const agreement = async r => {
+  if (r.type === "sale") {
+    print(saleHtml(r));
+    const s = (await getDoc(doc(db, "signatures", r.id)).catch(() => null))?.data?.();
+    return apply(s);
+  }
   print(terms(r, "Shop copy") + `<div style="break-before:page">${LOGO}<h2>${esc(SHOP.name)}</h2><p>${esc(SHOP.address)}, ${esc(SHOP.phone)}</p>${terms(r, "Customer copy")}</div>`);
   if (r.id) await fill(r.id, r.phone); // a brand new buyback is filled after signing
 };
@@ -352,7 +402,7 @@ const save = (name, table) => {
 };
 $("export").onclick = () => save(`cash-buys-${today()}.csv`, [HEAD, ...rows.map(r =>
   [r.name, r.phone, r.email, r.address, r.item, r.loan / 100, r.interest / 100, r.start, r.due, r.status])]);
-$("template").onclick = () => save("import.csv", [HEAD.slice(0, 9)]);
+$("template").onclick = () => save("import.csv", [["DATE", "ITEM", "AMOUNT", "BUY BACK", "CODE", "SERIAL / NOTES", "DUE", "H", "I", "J", "LOCATION"]]);
 
 const parse = text => {
   const out = [[""]]; let quoted = false;
@@ -370,20 +420,29 @@ const date = s => {
   const d = m ? `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}` : s;
   return /^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(Date.parse(d)) ? d : null;
 };
-const pence = s => s === "" ? NaN : Math.round(Number(s.replace(/[£,]/g, "")) * 100);
+const pence = s => Math.round(Number(s.replace(/[^\d.]/g, "")) * 100);
+// One file per customer sheet. Columns: date, item, amount, buy back, code, serial, due, H, I, J, location
 $("import").onchange = async e => {
   const file = e.target.files[0];
   if (!file) return;
-  const lines = parse((await file.text()).replace(/^\ufeff/, "")).slice(1);
+  const lines = parse(await file.text());
   e.target.value = "";
-  const add = [], bad = [];
+  const name = prompt("Customer name for this sheet (the tab name)")?.trim();
+  const phone = name && prompt("Customer phone number")?.trim();
+  if (!name || !digits(phone || "")) return alert("Nothing imported. A name and phone number are needed.");
+  const add = [], skipped = [];
   lines.forEach((l, i) => {
-    const [name, phone, email, address, item, loan, interest, start, due] = Array.from({ length: 9 }, (_, j) => (l[j] || "").trim());
-    const x = { name, phone, email, address, item, loan: pence(loan), interest: pence(interest), start: date(start), due: date(due) };
-    if (!name || !digits(phone) || !item || !(x.loan > 0) || !(x.interest >= 0) || !x.start || !x.due) bad.push(i + 2);
-    else if (!rows.some(r => digits(r.phone) === digits(phone) && r.item === item && r.start === x.start)) add.push(x);
+    const c = Array.from({ length: 11 }, (_, j) => (l[j] || "").trim());
+    const start = date(c[0]);
+    if (!start) return; // headings and blank rows
+    const loan = pence(c[2]), total = pence(c[3]), due = date(c[6]);
+    const item = [c[1], c[4], c[5]].filter(Boolean).join(" ") + (c[10] ? ` (${c[10]})` : "");
+    // Only plain open rows: rows with anything in H, I or J are left for checking by hand
+    if (!c[1] || !(loan > 0) || !(total >= loan) || !due || c[7] || c[8] || c[9]) return skipped.push(i + 1);
+    if (!rows.some(r => digits(r.phone) === digits(phone) && r.item === item && r.start === start))
+      add.push({ name, phone, email: "", address: "", item, loan, interest: total - loan, start, due });
   });
-  if (bad.length) return alert(`Nothing imported. Fix row(s): ${bad.slice(0, 10).join(", ")}`);
+  if (skipped.length) alert(`${skipped.length} row(s) will not be imported. Check these by hand: ${skipped.join(", ")}`);
   if (add.length > 400) return alert("Import 400 rows or fewer at a time.");
   if (!add.length || !confirm(`Import ${add.length} open buybacks?`)) return;
   try {
