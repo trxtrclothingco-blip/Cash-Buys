@@ -88,7 +88,10 @@ async function edit(ticket) {
 async function history(ticket) {
   const found = await find(ticket);
   const logs = await getDocs(query(collection(found.ref, "history"), orderBy("at", "desc")));
-  open(`<h3>History for ${found.data().no ? "CB#" + found.data().no : ticket.slice(0, 6)}</h3>` + (logs.docs.map(d => {
+  const what = { extend: "Extended", redeem: "Redeemed", stock: "Sent to stock", sell: "Sold", removed: "Removed from stock list" };
+  const paid = [...found.data().payments].reverse().map(p => `<p><b>${what[p.type] || esc(p.type)}</b> ${show("loan", p.amount || 0)}<br>
+    ${p.at ? new Date(p.at).toLocaleString("en-GB") : esc(p.date.split("-").reverse().join("/"))}${p.by ? ", " + esc(p.by) : ""}</p>`).join("");
+  open(`<h3>History for ${found.data().no ? "CB#" + found.data().no : ticket.slice(0, 6)}</h3><h4>Payments and actions</h4>${paid || "<p>None yet.</p>"}<h4>Edits</h4>` + (logs.docs.map(d => {
     const h = d.data();
     const lines = Object.keys(FIELDS)
       .filter(k => (h.before[k] ?? "") !== (h.after[k] ?? ""))
