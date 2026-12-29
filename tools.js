@@ -1,6 +1,6 @@
 import { getApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, collection, doc, getDoc, onSnapshot, setDoc, writeBatch, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getFirestore, collection, doc, getDoc, getDocs, onSnapshot, setDoc, writeBatch, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 // Shop details. Add the returns policy between the quotes when agreed
 const SHOP = { name: "Cash Buys", address: "36 King Street, Bridlington YO15 2DQ", phone: "07380 721938", returns: "All electrical items come with a 90 day fault warranty. Any items deemed to have a fault will need to be subjected to a 24 hour test to verify the fault. Any item that is found to have a fault will be repaired or replaced first. If no such action can be taken then a credit note will be offered, or a refund to the value of the item at the time of purchase. This is subject to the findings and discretion of the management. Your statutory rights are not affected.", vatNumber: "" };
@@ -20,8 +20,9 @@ const el = (tag, html, cls = "") => { const e = document.createElement(tag); e.i
 const banner = el("div", "");
 const day = el("details", "<summary>Today's totals</summary><div></div>", "panel");
 const data = el("details", `<summary>Excel export and import</summary>
-  <p><button id="export">Download backup</button> <button id="template">Blank import sheet</button></p>
-  <label>Import a CSV file <input id="import" type="file" accept=".csv"></label>`, "panel");
+  <p><button id="export">Download backup</button></p>
+  <label>Import a CSV file <input id="import" type="file" accept=".csv"></label>
+  <h3>Recently imported</h3><div class="recent"></div>`, "panel");
 data.hidden = true;
 $("totals").after(banner, day);
 $("app").append(data);
@@ -412,8 +413,6 @@ const save = (name, table) => {
 };
 $("export").onclick = () => save(`cash-buys-${today()}.csv`, [HEAD, ...rows.map(r =>
   [r.name, r.phone, r.email, r.address, r.item, r.loan / 100, r.interest / 100, r.start, r.due, r.status])]);
-$("template").onclick = () => save("import.csv", [["DATE", "ITEM", "AMOUNT", "BUY BACK", "CODE", "SERIAL / NOTES", "DUE", "H", "I", "J", "LOCATION"]]);
-
 const parse = text => {
   const out = [[""]]; let quoted = false;
   for (let i = 0; i < text.length; i++) {
@@ -431,40 +430,87 @@ const date = s => {
   return /^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(Date.parse(d)) ? d : null;
 };
 const pence = s => Math.round(Number(s.replace(/[^\d.]/g, "")) * 100);
-// One file per customer sheet. Columns: date, item, amount, buy back, code, serial, due, H, I, J, location
+// Columns: date, item, amount, buy back, code, serial, due, H redeemed, I extended, J not redeemed, location,
+// then optional status (white, green, yellow or red), customer and phone
+const COLOUR = { white: "open", green: "redeemed", yellow: "extended", red: "stock" };
+const plus28 = d => new Date(Date.parse(d) + 28 * 864e5).toISOString().slice(0, 10);
 $("import").onchange = async e => {
   const file = e.target.files[0];
   if (!file) return;
-  const lines = parse(await file.text());
   e.target.value = "";
-  const name = prompt("Customer name for this sheet (the tab name)")?.trim();
-  const phone = name && prompt("Customer phone number")?.trim();
-  if (!name || !digits(phone || "")) return alert("Nothing imported. A name and phone number are needed.");
-  const add = [], skipped = [];
-  lines.forEach((l, i) => {
-    const c = Array.from({ length: 11 }, (_, j) => (l[j] || "").trim());
+  if (!/\.csv$/i.test(file.name)) return alert("Save the sheet as CSV first (File, Save As, CSV).");
+  const text = await file.text(), add = [], change = [], skipped = [];
+  let name, phone, same = 0;
+  for (const [i, l] of parse(text).entries()) {
+    const c = Array.from({ length: 14 }, (_, j) => (l[j] || "").trim());
     const start = date(c[0]);
-    if (!start) return; // headings and blank rows
+    if (!start) continue; // headings and blank rows
     const loan = pence(c[2]), total = pence(c[3]), due = date(c[6]);
+    if (!c[1] || !(loan > 0)) { skipped.push(i + 1); continue; }
     const item = [c[1], c[4], c[5]].filter(Boolean).join(" ") + (c[10] ? ` (${c[10]})` : "");
-    // Only plain open rows: rows with anything in H, I or J are left for checking by hand
-    if (!c[1] || !(loan > 0) || !(total >= loan) || !due || c[7] || c[8] || c[9]) return skipped.push(i + 1);
-    if (!rows.some(r => digits(r.phone) === digits(phone) && r.item === item && r.start === start))
-      add.push({ name, phone, email: "", address: "", item, loan, interest: total - loan, start, due });
-  });
-  if (skipped.length) alert(`${skipped.length} row(s) will not be imported. Check these by hand: ${skipped.join(", ")}`);
-  if (add.length > 400) return alert("Import 400 rows or fewer at a time.");
-  if (!add.length || !confirm(`Import ${add.length} open buybacks?`)) return;
+    const outright = !(total >= loan) || !due; // bought outright, so it goes into stock
+    let who = c[12], tel = c[13];
+    if (!outright && !who) {
+      name ??= prompt("Customer name for this sheet (the tab name)")?.trim() || "";
+      who = name;
+    }
+    if (!outright && !tel) {
+      phone ??= prompt(`Phone number for ${who}`)?.trim() || "";
+      tel = phone;
+    }
+    if (!outright && (!who || !digits(tel))) return alert("Nothing imported. A name and phone number are needed.");
+    const state = outright ? "outright" : COLOUR[c[11].toLowerCase()] || (date(c[9]) ? "stock" : date(c[7]) ? "redeemed" : date(c[8]) ? "extended" : "open");
+    const event = (type, amount, d) => ({ type, amount, date: date(d) || today(), by: "CSV import" });
+    const x = outright
+      ? { manual: true, name: "Shop stock", phone: "-", email: "", address: "", item, loan, interest: 0, start, due: start, status: "stock", payments: [] }
+      : { name: who, phone: tel, email: "", address: "", item, loan, interest: total - loan, start,
+          due: state === "extended" ? plus28(due) : due,
+          status: state === "extended" ? "open" : state,
+          payments: state === "redeemed" ? [event("redeem", total, c[7])] : state === "extended" ? [event("extend", total - loan, c[8])]
+            : state === "stock" ? [event("stock", 0, c[9])] : [] };
+    const old = rows.find(r => r.item === item && r.start === start && (outright ? r.manual : digits(r.phone) === digits(tel)));
+    if (!old) add.push(x);
+    // Only move open records on, so a finished record is never reopened by an old sheet
+    else if (old.status === "open" && (x.status !== "open" || x.due > old.due))
+      change.push({ id: old.id, status: x.status, due: x.due, payments: [...old.payments, ...x.payments] });
+    else same++;
+  }
+  const info = `${add.length} new, ${change.length} to update, ${same} already up to date` + (skipped.length ? `, rows not read: ${skipped.join(", ")}` : "");
+  if (add.length + change.length > 400) return alert("Import 400 rows or fewer at a time.");
+  if (!add.length && !change.length) return alert(`Nothing to import. ${info}.`);
+  if (!confirm(`${info}. Import now?`)) return;
   try {
     await runTransaction(db, async tx => {
       const counter = doc(db, "counters", "tickets");
       let no = (await tx.get(counter)).data()?.last || 0;
-      add.forEach(x => tx.set(doc(collection(db, "buybacks")), { ...x, no: ++no, status: "open", payments: [], created: serverTimestamp() }));
+      add.forEach(x => tx.set(doc(collection(db, "buybacks")), { ...x, no: ++no, created: serverTimestamp() }));
+      change.forEach(({ id, ...x }) => tx.update(doc(db, "buybacks", id), x));
       tx.set(counter, { last: no });
     });
-    alert("Imported.");
-  } catch { alert("Import failed. Nothing was saved."); }
+  } catch (err) { return alert("Import failed. Nothing was saved. " + (err.code || err.message)); }
+  alert(`Imported: ${info}.`);
+  try {
+    await setDoc(doc(db, "imports", String(Date.now())), { file: file.name, info, csv: text, by: auth.currentUser.email, at: Date.now() });
+    listImports();
+  } catch { alert("Records imported, but the CSV copy was not saved. Publish the new rule."); }
 };
+
+let imports = [];
+async function listImports() {
+  const box = data.querySelector(".recent");
+  try {
+    imports = (await getDocs(collection(db, "imports"))).docs.map(d => d.data()).sort((a, b) => b.at - a.at).slice(0, 20);
+    box.innerHTML = imports.map((m, i) => `<p><b>${esc(m.file)}</b><br>${new Date(m.at).toLocaleString("en-GB")}, ${esc(m.info)}<br><button data-csv="${i}">Download</button></p>`).join("") || "<p>Nothing imported yet.</p>";
+  } catch { box.textContent = "Publish the new rule to see recent imports."; }
+}
+data.addEventListener("click", e => {
+  const m = imports[e.target.dataset.csv];
+  if (!m) return;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([m.csv], { type: "text/csv" }));
+  a.download = m.file;
+  a.click();
+});
 
 onAuthStateChanged(auth, async user => {
   stop?.();
@@ -479,6 +525,7 @@ onAuthStateChanged(auth, async user => {
   if (auth.currentUser !== user) return;
   owner = me?.data()?.role === "owner";
   data.hidden = !owner;
+  if (owner) listImports();
   stopIds = onSnapshot(collection(db, "customerids"), s => { ids = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); showId(); decorate(); });
   stopPapers = onSnapshot(collection(db, "agreements"), s => { agreements = s.docs.map(d => ({ id: d.id, ...d.data() })); listPapers(); });
   stop = onSnapshot(collection(db, "buybacks"), s => { rows = s.docs.map(d => ({ id: d.id, ...d.data() })); summary(); decorate(); });
